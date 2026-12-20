@@ -121,8 +121,9 @@ class SupabaseStore:
         self.key = key
 
     def _req(self, method, path, body=None, prefer=None):
-        headers = {"apikey": self.key, "Authorization": "Bearer " + self.key,
-                   "Content-Type": "application/json"}
+        headers = {"apikey": self.key, "Content-Type": "application/json"}
+        if self.key.startswith("eyJ"):  # legacy service_role JWT; new sb_secret_ keys go in apikey only
+            headers["Authorization"] = "Bearer " + self.key
         if prefer:
             headers["Prefer"] = prefer
         data = json.dumps(body).encode() if body is not None else None
