@@ -1,340 +1,144 @@
+import hashlib
+import hmac
+import html
 import json
 import os
 import re
+import secrets
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import timedelta, timezone
 
-from flask import Flask, request, send_file, jsonify, Response, after_this_request
+from flask import Flask, request, send_file, jsonify, Response, after_this_request, redirect
 import yt_dlp
 
+import pages
+from store import make_store, now_utc, parse_iso
+
 app = Flask(__name__)
-DOWNLOAD_DIR = tempfile.mkdtemp(prefix="tt_")
-TIKTOK_RE = re.compile(r"^https?://([a-z0-9-]+\.)*tiktok\.com/", re.I)
+DOWNLOAD_DIR = tempfile.mkdtemp(prefix="dl_")
+store = make_store()
 
-PAGE = r"""<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>حمّلها — محمّل تيك توك</title>
-<meta name="description" content="حمّل مقاطع تيك توك مجاناً بصيغة MP4 من جوالك بدون تسجيل.">
-<meta name="theme-color" content="#F1F3F6">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lalezar&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
-<style>
-  :root {
-    --bg:#F1F3F6; --card:#FFFFFF; --ink:#14172B; --muted:#4A5068; --line:#DDE1EA;
-    --accent:#E8462A; --accent-soft:#FFD3C8; --soft:#EEF0F5;
-    --display:'Lalezar','IBM Plex Sans Arabic',Tahoma,sans-serif;
-    --body:'IBM Plex Sans Arabic',Tahoma,sans-serif;
-  }
-  * { box-sizing:border-box; }
-  [hidden] { display:none !important; }
-  html,body { margin:0; }
-  body { font-family:var(--body); color:var(--ink); background:var(--bg); min-height:100vh;
-         display:flex; flex-direction:column; -webkit-text-size-adjust:100%; }
-  a { color:var(--ink); text-decoration:none; } a:hover { color:var(--accent); }
-  button:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid var(--ink); outline-offset:3px; }
-  .wrap { width:100%; max-width:1080px; margin:0 auto; }
-  header { padding:20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left)); }
-  header .wrap { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
-  .logo { display:flex; align-items:center; gap:10px; }
-  .logo-mark { width:40px; height:40px; border-radius:12px; background:var(--accent); display:flex; align-items:center; justify-content:center; }
-  .logo-text { font-family:var(--display); font-size:30px; line-height:1; }
-  nav { display:flex; gap:20px; font-size:15px; font-weight:500; }
-  main { flex:1; display:flex; flex-direction:column; align-items:center; gap:72px;
-         padding:32px max(20px, env(safe-area-inset-right)) 64px max(20px, env(safe-area-inset-left)); }
-  .hero { width:100%; max-width:760px; display:flex; flex-direction:column; align-items:center; gap:28px; text-align:center; }
-  .pill { background:var(--card); border:1px solid var(--line); border-radius:999px; padding:6px 14px; font-size:14px; font-weight:600; color:var(--muted); }
-  h1 { margin:0; font-family:var(--display); font-weight:400; font-size:clamp(40px,9vw,72px); line-height:1.15; text-wrap:balance; }
-  h1 span { color:var(--accent); }
-  .lead { margin:0; font-size:18px; line-height:1.8; color:var(--muted); max-width:560px; }
-  form { width:100%; }
-  .field { display:flex; flex-wrap:wrap; gap:8px; background:var(--card); border:2px solid var(--line); border-radius:20px; padding:8px; }
-  .field:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
-  .field input { flex:999 1 240px; min-width:0; border:0; background:transparent; font-family:inherit; font-size:17px;
-                 padding:14px 12px; color:var(--ink); direction:ltr; text-align:left; outline:none; }
-  .field input::placeholder { color:#8A90A6; }
-  .actions { flex:1 1 auto; display:flex; gap:8px; }
-  .btn { min-height:52px; border:0; border-radius:14px; font-family:inherit; font-size:16px; font-weight:700; cursor:pointer;
-         display:flex; align-items:center; justify-content:center; gap:8px; padding:0 20px; }
-  .btn-soft { background:var(--soft); color:var(--ink); font-weight:600; flex:0 0 auto; }
-  .btn-main { background:var(--accent); color:#fff; flex:1 1 auto; font-size:17px; padding:0 28px; }
-  .btn-dark { background:var(--ink); color:#fff; flex:1 1 200px; }
-  .btn-line { background:var(--card); color:var(--ink); border:2px solid var(--line); font-weight:600; flex:0 1 auto; }
-  .btn:disabled { opacity:.7; cursor:wait; }
-  .spin { animation:spin .9s linear infinite; }
-  @keyframes spin { to { transform:rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spin { animation:none; } }
-  .alert { width:100%; display:flex; align-items:center; gap:10px; background:#FFF1EE; border:1px solid #F6B8AA; color:#A3260F;
-           border-radius:14px; padding:14px 16px; font-size:15px; font-weight:500; text-align:right; }
-  .result { width:100%; display:flex; flex-wrap:wrap; gap:20px; background:var(--card); border:1px solid var(--line);
-            border-radius:24px; padding:16px; text-align:right; box-shadow:0 12px 32px rgba(20,23,43,.08); }
-  .thumb { flex:0 0 132px; height:200px; max-width:100%; border-radius:16px; background:var(--ink); object-fit:cover; }
-  .result-body { flex:999 1 220px; min-width:0; display:flex; flex-direction:column; gap:12px; justify-content:center; }
-  .ready { align-self:flex-start; background:#E6F6EC; color:#17663A; font-size:13px; font-weight:700; border-radius:999px; padding:4px 12px; }
-  .title { font-size:18px; font-weight:700; line-height:1.6; overflow-wrap:anywhere; }
-  .author { font-size:15px; color:var(--muted); direction:ltr; text-align:right; }
-  .row { display:flex; flex-wrap:wrap; gap:10px; margin-top:4px; }
-  h2 { margin:0; font-family:var(--display); font-weight:400; font-size:36px; text-align:center; }
-  .steps-sec { width:100%; max-width:1080px; display:flex; flex-direction:column; gap:28px; }
-  .steps { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px; }
-  .step { background:var(--card); border-radius:20px; padding:24px; display:flex; flex-direction:column; gap:10px; }
-  .step b { font-family:var(--display); font-weight:400; font-size:40px; line-height:1; color:var(--accent); }
-  .step strong { font-size:18px; }
-  .step p, details p { margin:0; font-size:15px; line-height:1.8; color:var(--muted); }
-  .faq { width:100%; max-width:760px; display:flex; flex-direction:column; gap:12px; }
-  .faq h2 { margin-bottom:12px; }
-  details { background:var(--card); border-radius:16px; padding:18px 20px; }
-  summary { cursor:pointer; font-size:17px; font-weight:700; }
-  details p { margin-top:12px; }
-  footer { border-top:1px solid var(--line); padding:28px max(20px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
-  footer .wrap { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; font-size:14px; color:var(--muted); }
-  footer strong { color:var(--ink); direction:ltr; unicode-bidi:isolate; }
-  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
-  .ad { width:100%; max-width:760px; display:flex; flex-direction:column; align-items:center; gap:8px;
-        padding:12px; border:1px dashed var(--line); border-radius:16px; }
-  .ad-label { align-self:flex-start; font-size:12px; font-weight:600; color:var(--muted); letter-spacing:.02em; }
-  .ad-slot { width:100%; min-height:50px; display:flex; justify-content:center; overflow:hidden; }
-  .ad-320 { max-width:320px; }
-  footer .links a { color:var(--muted); text-decoration:underline; }
-</style>
-</head>
-<body>
-<header>
-  <div class="wrap">
-    <div class="logo">
-      <div class="logo-mark" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
-      </div>
-      <span class="logo-text">حمّلها</span>
-    </div>
-    <nav>
-      <a href="#how">طريقة الاستخدام</a>
-      <a href="#faq">أسئلة شائعة</a>
-    </nav>
-  </div>
-</header>
+# ---------------------------------------------------------------- settings
 
-<main>
-  <section class="hero">
-    <span class="pill">مجاني · بدون تسجيل · يعمل من الجوال</span>
-    <h1>حمّل مقاطع تيك توك <span>بضغطة وحدة</span></h1>
-    <p class="lead">انسخ رابط المقطع من التطبيق، الصقه هنا، ويوصلك ملف MP4 جاهز تحفظه في جوالك.</p>
+FREE_DAILY = int(os.environ.get("FREE_DAILY", "3"))
+SECRET = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+TAP_SECRET_KEY = os.environ.get("TAP_SECRET_KEY", "")
+BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
+TAP_API = "https://api.tap.company/v2"
+RIYADH = timezone(timedelta(hours=3))
+COOKIE = "hml_sub"
 
-    <form id="form" novalidate>
-      <label for="url" class="sr">رابط مقطع تيك توك</label>
-      <div class="field">
-        <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.tiktok.com/@user/video/…">
-        <div class="actions">
-          <button type="button" class="btn btn-soft" id="paste">لصق</button>
-          <button type="submit" class="btn btn-main" id="go">
-            <svg id="spinner" class="spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" style="display:none" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>
-            <span id="goLabel">تحميل</span>
-          </button>
-        </div>
-      </div>
-    </form>
-
-    <div class="alert" id="alert" role="alert" hidden>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#A3260F" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5v.01"/></svg>
-      <span id="alertText"></span>
-    </div>
-
-    <div class="result" id="result" hidden>
-      <img class="thumb" id="thumb" alt="" referrerpolicy="no-referrer" hidden>
-      <div class="result-body">
-        <span class="ready">جاهز للتحميل</span>
-        <div class="title" id="rTitle"></div>
-        <div class="author" id="rAuthor"></div>
-        <div class="row">
-          <button type="button" class="btn btn-dark" id="save">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
-            <span id="saveLabel">حفظ الفيديو MP4</span>
-          </button>
-          <button type="button" class="btn btn-line" id="again">مقطع آخر</button>
-          <a class="btn btn-line" id="openLink" target="_blank" rel="noopener" hidden>افتح الفيديو</a>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <aside class="ad ad-banner" aria-label="إعلان">
-    <span class="ad-label">إعلان</span>
-    <div class="ad-slot ad-320">
-      <script>
-        atOptions = { 'key' : '9513acdb0d81fd33d0faf93dd1ac8578', 'format' : 'iframe', 'height' : 50, 'width' : 320, 'params' : {} };
-      </script>
-      <script src="https://bicea.org/22/9513acdb0d81fd33d0faf93dd1ac8578"></script>
-    </div>
-  </aside>
-
-  <section class="steps-sec" id="how">
-    <h2>ثلاث خطوات وبس</h2>
-    <div class="steps">
-      <div class="step"><b>١</b><strong>انسخ الرابط</strong><p>في تيك توك اضغط «مشاركة» ثم «نسخ الرابط».</p></div>
-      <div class="step"><b>٢</b><strong>الصقه هنا</strong><p>ضع الرابط في الخانة أعلى الصفحة واضغط «تحميل».</p></div>
-      <div class="step"><b>٣</b><strong>احفظ المقطع</strong><p>يتحمّل الملف بصيغة MP4 مباشرة في جوالك.</p></div>
-    </div>
-  </section>
-
-  <section class="faq" id="faq">
-    <h2>أسئلة شائعة</h2>
-    <details><summary>هل الموقع مجاني؟</summary><p>نعم، مجاني بالكامل وما يحتاج تسجيل.</p></details>
-    <details><summary>وين ينحفظ المقطع في الآيفون؟</summary><p>في تطبيق «الملفات» داخل مجلد التنزيلات، ومنه تقدر تحفظه في الصور.</p></details>
-    <details><summary>ليش ما تحمّل بعض المقاطع؟</summary><p>المقاطع الخاصة أو المحذوفة ما يمكن تحميلها. تأكد أن الحساب عام وأن الرابط صحيح.</p></details>
-  </section>
-
-  <aside class="ad ad-native" aria-label="إعلان">
-    <span class="ad-label">إعلان</span>
-    <div class="ad-slot">
-      <script async="async" data-cfasync="false" src="https://bicea.org/21/baf3f3aa78686273f2f378444852ca5d"></script>
-      <div id="container-baf3f3aa78686273f2f378444852ca5d"></div>
-    </div>
-  </aside>
-</main>
-
-<footer>
-  <div class="wrap">
-    <span>صُمّم بواسطة <strong>MSHARIDSN</strong></span>
-    <span class="links"><a href="/privacy">سياسة الخصوصية</a> · <a href="/terms">شروط الاستخدام</a></span>
-    <span>حمّل فقط مقاطعك أو المقاطع التي لديك إذن بها.</span>
-  </div>
-</footer>
-
-<script>
-const $ = (id) => document.getElementById(id);
-const form = $('form'), urlIn = $('url'), go = $('go'), spinner = $('spinner'), goLabel = $('goLabel');
-const alertBox = $('alert'), alertText = $('alertText'), result = $('result');
-let current = null;
-
-function showError(msg) { alertText.textContent = msg; alertBox.hidden = false; result.hidden = true; }
-function clearError() { alertBox.hidden = true; }
-function busy(on, label) { go.disabled = on; spinner.style.display = on ? '' : 'none'; goLabel.textContent = on ? (label || 'جارٍ التحقق…') : 'تحميل'; }
-
-$('paste').onclick = async () => {
-  try { urlIn.value = (await navigator.clipboard.readText()).trim(); } catch (e) { urlIn.focus(); }
-};
-
-$('again').onclick = () => { urlIn.value = ''; result.hidden = true; clearError(); current = null; urlIn.focus(); };
-
-const TIKWM = 'https://www.tikwm.com';
-const absUrl = (u) => (u && u.startsWith('/')) ? TIKWM + u : (u || '');
-const postForm = (path, obj) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(obj) });
-
-// Look the video up from the visitor's own connection (cloud servers get blocked).
-async function lookupInBrowser(url) {
-  const res = await postForm(TIKWM + '/api/', { url, hd: '1' });
-  const j = await res.json();
-  if (j.code !== 0 || !j.data) throw new Error(j.msg || 'no data');
-  const d = j.data;
-  if (d.images && d.images.length) {
-    const e = new Error('هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط.'); e.final = true; throw e;
-  }
-  return { title: d.title || '', author: (d.author || {}).unique_id || '', thumbnail: absUrl(d.cover || d.origin_cover),
-           video: absUrl(d.hdplay || d.play), id: String(d.id || 'video') };
+# Prices in SAR. Change them here.
+PLANS = {
+    "week":  {"name": "أسبوع",  "price": 5,  "days": 7,   "per": "تجربة قصيرة"},
+    "month": {"name": "شهر",    "price": 15, "days": 30,  "per": "أوفر من الأسبوعي", "best": True},
+    "year":  {"name": "سنة",    "price": 99, "days": 365, "per": "توفّر ٤٥٪ مقارنة بالشهري"},
 }
 
-async function lookupOnServer(url) {
-  const res = await postForm('/info', { url });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'حدث خطأ، حاول مرة أخرى.');
-  return data;
+if store.kind == "sqlite":
+    app.logger.warning("SUPABASE_URL / SUPABASE_SERVICE_KEY not set: using local SQLite. "
+                       "Subscriptions will be lost on every Render deploy.")
+
+# ---------------------------------------------------------------- platforms
+
+PLATFORMS = {
+    "tiktok":    re.compile(r"^https?://([a-z0-9-]+\.)*tiktok\.com/", re.I),
+    "instagram": re.compile(r"^https?://([a-z0-9-]+\.)*instagram\.com/", re.I),
+    "x":         re.compile(r"^https?://([a-z0-9-]+\.)*(twitter|x)\.com/", re.I),
+    "snapchat":  re.compile(r"^https?://([a-z0-9-]+\.)*snapchat\.com/", re.I),
 }
+PLATFORM_NAMES = {"tiktok": "تيك توك", "instagram": "انستقرام", "x": "إكس", "snapchat": "سناب شات"}
 
-form.onsubmit = async (e) => {
-  e.preventDefault();
-  clearError();
-  $('openLink').hidden = true;
-  const url = urlIn.value.trim();
-  if (!url) return showError('الصق رابط المقطع أولاً.');
-  if (!/tiktok\.com\//i.test(url)) return showError('هذا ليس رابط تيك توك. انسخ الرابط من زر «مشاركة» في التطبيق.');
-  busy(true);
-  try {
-    let data;
-    try { data = await lookupInBrowser(url); }
-    catch (err) { if (err.final) throw err; data = await lookupOnServer(url); }
-    current = { url, video: data.video || '', id: data.id || 'video' };
-    $('rTitle').textContent = data.title || 'مقطع تيك توك';
-    $('rAuthor').textContent = data.author ? '@' + data.author : '';
-    const t = $('thumb');
-    if (data.thumbnail) { t.src = data.thumbnail; t.hidden = false; } else { t.hidden = true; }
-    result.hidden = false;
-  } catch (err) {
-    showError(err.message);
-  } finally {
-    busy(false);
-  }
-};
-
-async function fetchVideoBlob() {
-  if (current.video) {
-    try { const r = await fetch(current.video); if (r.ok) return await r.blob(); } catch (_) {}
-    try { const r = await fetch('/proxy?u=' + encodeURIComponent(current.video)); if (r.ok) return await r.blob(); } catch (_) {}
-  }
-  const r = await postForm('/download', { url: current.url });
-  if (!r.ok) {
-    let msg = 'تعذّر التحميل، حاول مرة أخرى.';
-    try { msg = (await r.json()).error || msg; } catch (_) {}
-    throw new Error(msg);
-  }
-  return await r.blob();
-}
-
-$('save').onclick = async () => {
-  if (!current) return;
-  const btn = $('save'), label = $('saveLabel');
-  btn.disabled = true; label.textContent = 'جارٍ التحميل…';
-  try {
-    const blob = await fetchVideoBlob();
-    const name = 'hammilha_' + current.id + '.mp4';
-    const file = new File([blob], name, { type: 'video/mp4' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); label.textContent = 'تم ✓'; return; } catch (_) {}
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    label.textContent = 'تم التحميل ✓';
-  } catch (err) {
-    if (current.video) {
-      const link = $('openLink'); link.href = current.video; link.hidden = false;
-      showError('ما قدرنا نحفظه تلقائياً. اضغط «افتح الفيديو» ثم زر المشاركة ← «حفظ الفيديو».');
-      result.hidden = false;
-    } else {
-      showError(err.message);
-    }
-    label.textContent = 'حفظ الفيديو MP4';
-  } finally {
-    btn.disabled = false;
-    setTimeout(() => { label.textContent = 'حفظ الفيديو MP4'; }, 3000);
-  }
-};
-</script>
-</body>
-</html>"""
-
+# Video CDNs the /proxy endpoint may relay from.
+PROXY_HOSTS = (
+    "tikwm.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com", "tiktokv.us", "muscdn.com",
+    "cdninstagram.com", "fbcdn.net",
+    "twimg.com",
+    "sc-cdn.net", "snapchat.com", "snap-dev.net",
+)
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 TIKWM = "https://www.tikwm.com"
-BAD_URL = "الرابط غير صحيح، تأكد أنه رابط من تيك توك."
+BAD_URL = "الرابط لازم يكون من تيك توك أو انستقرام أو إكس أو سناب شات."
 NOT_FOUND = "ما قدرنا نوصل للمقطع. قد يكون خاصاً أو محذوفاً، أو الرابط غير صالح."
+SLIDESHOW = "هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط."
+NO_VIDEO = "ما لقينا فيديو في هذا الرابط. تأكد أنه رابط مقطع وليس صورة أو حساب."
+BLOCKED = {
+    "instagram": "انستقرام رفض الطلب مؤقتاً. تأكد أن الحساب عام، وجرّب بعد دقائق.",
+    "x": "ما قدرنا نجيب المقطع من إكس. تأكد أن التغريدة فيها فيديو وأن الحساب عام.",
+    "snapchat": "ما قدرنا نجيب المقطع من سناب. يدعم الموقع سبوتلايت والقصص العامة فقط.",
+}
 
+
+def detect(url):
+    for name, rx in PLATFORMS.items():
+        if rx.match(url):
+            return name
+    return None
+
+
+def _url_from_form():
+    url = (request.form.get("url") or "").strip()
+    p = detect(url)
+    return (url, p) if p else (None, None)
+
+
+# ---------------------------------------------------------------- who is this visitor
+
+def client_key():
+    ip = (request.headers.get("X-Forwarded-For") or request.remote_addr or "").split(",")[0].strip()
+    return hashlib.sha256((SECRET + "|" + ip).encode()).hexdigest()[:32]
+
+
+def today():
+    return now_utc().astimezone(RIYADH).strftime("%Y-%m-%d")
+
+
+def current_sub():
+    code = request.cookies.get(COOKIE, "")
+    if not code or len(code) > 40:
+        return None
+    try:
+        sub = store.get_sub(code)
+    except Exception:
+        app.logger.exception("sub lookup failed")
+        return None
+    if sub and parse_iso(sub["expires_at"]) > now_utc():
+        return sub
+    return None
+
+
+def expiry_label(sub):
+    return parse_iso(sub["expires_at"]).astimezone(RIYADH).strftime("%Y/%m/%d")
+
+
+def make_token():
+    exp = str(int(time.time()) + 15 * 60)
+    sig = hmac.new(SECRET.encode(), (exp + "|" + client_key()).encode(), hashlib.sha256).hexdigest()[:32]
+    return exp + "." + sig
+
+
+def token_ok(tok):
+    try:
+        exp, sig = (tok or "").split(".", 1)
+        if int(exp) < time.time():
+            return False
+    except ValueError:
+        return False
+    good = hmac.new(SECRET.encode(), (exp + "|" + client_key()).encode(), hashlib.sha256).hexdigest()[:32]
+    return hmac.compare_digest(sig, good)
+
+
+# ---------------------------------------------------------------- lookups
 
 class SlideshowError(Exception):
     pass
-
-
-def _check_url():
-    url = (request.form.get("url") or "").strip()
-    if not TIKTOK_RE.match(url):
-        return None
-    return url
 
 
 def _abs(u):
@@ -343,8 +147,7 @@ def _abs(u):
     return u or ""
 
 
-def tikwm_info(url):
-    """Look the video up through tikwm.com (works where TikTok blocks cloud servers)."""
+def tikwm_info(url, hd):
     q = urllib.parse.urlencode({"url": url, "hd": 1})
     req = urllib.request.Request(f"{TIKWM}/api/?{q}", headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=20) as r:
@@ -354,7 +157,7 @@ def tikwm_info(url):
         raise ValueError(payload.get("msg") or "tikwm: no data")
     if d.get("images"):
         raise SlideshowError()
-    video = _abs(d.get("hdplay") or d.get("play"))
+    video = _abs((d.get("hdplay") or d.get("play")) if hd else (d.get("play") or d.get("hdplay")))
     if not video:
         raise ValueError("tikwm: no video url")
     return {
@@ -366,121 +169,126 @@ def tikwm_info(url):
     }
 
 
-def ytdlp_info(url):
-    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True}) as ydl:
+def ytdlp_format(hd):
+    # Only single-file formats with both sound and picture: Render has no ffmpeg to merge.
+    both = "[vcodec!=none][acodec!=none]"
+    if hd:
+        return f"best{both}[protocol^=http]/best{both}/best"
+    return f"best{both}[height<=720][protocol^=http]/best{both}[protocol^=http]/best{both}/best"
+
+
+def ytdlp_info(url, hd):
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "format": ytdlp_format(hd),
+            "http_headers": {"User-Agent": UA}}
+    with yt_dlp.YoutubeDL(opts) as ydl:
         meta = ydl.extract_info(url, download=False)
+    if meta.get("_type") == "playlist":
+        entries = [e for e in (meta.get("entries") or []) if e]
+        if not entries:
+            raise LookupError("no video")
+        meta = entries[0]
+    if not meta.get("url") and not meta.get("requested_formats"):
+        raise LookupError("no video")
+    video = meta.get("url") or ""
+    if not video.startswith("http") or ".m3u8" in video:
+        video = ""  # browser can't save a stream; /download handles it
     return {
         "id": str(meta.get("id") or "video"),
         "title": (meta.get("description") or meta.get("title") or "")[:200],
-        "author": meta.get("uploader") or meta.get("creator") or "",
+        "author": meta.get("uploader_id") or meta.get("uploader") or meta.get("creator") or "",
         "thumbnail": meta.get("thumbnail") or "",
+        "video": video,
     }
 
 
-LEGAL_PAGE = r"""<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__ — حمّلها</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lalezar&family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap">
-<style>
-  body { margin:0; background:#F1F3F6; color:#14172B; font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif; }
-  main { max-width:720px; margin:0 auto; padding:32px 20px 64px; }
-  a { color:#E8462A; }
-  .back { display:inline-block; margin-bottom:24px; font-weight:600; text-decoration:none; }
-  h1 { font-family:'Lalezar','IBM Plex Sans Arabic',sans-serif; font-weight:400; font-size:40px; margin:0 0 8px; }
-  .date { color:#4A5068; font-size:14px; margin:0 0 28px; }
-  h2 { font-size:19px; margin:28px 0 8px; }
-  p, li { font-size:16px; line-height:1.9; color:#2E3350; }
-  ul { padding-inline-start:22px; margin:0; }
-</style>
-</head>
-<body>
-<main>
-  <a class="back" href="/">→ الرجوع لـ حمّلها</a>
-  <h1>__TITLE__</h1>
-  <p class="date">آخر تحديث: ٢٣ أكتوبر ٢٠٢٦</p>
-  __BODY__
-</main>
-</body>
-</html>"""
+# ---------------------------------------------------------------- pages
 
-PRIVACY_BODY = """
-<p>هذه السياسة توضح ما يحدث لبياناتك عند استخدام موقع «حمّلها».</p>
-<h2>ما نجمعه</h2>
-<ul>
-  <li>لا نطلب تسجيلاً ولا نجمع اسمك أو بريدك أو رقمك.</li>
-  <li>الرابط الذي تلصقه يُستخدم فقط لجلب المقطع، ولا نحتفظ به.</li>
-  <li>المقاطع لا تُخزَّن عندنا؛ تُمرَّر إليك مباشرة وتُحذف أي نسخة مؤقتة فور انتهاء التحميل.</li>
-  <li>خادم الاستضافة يسجّل بيانات تقنية عادية (مثل عنوان IP ونوع المتصفح ووقت الطلب) لأغراض التشغيل والأمان.</li>
-</ul>
-<h2>الإعلانات وملفات تعريف الارتباط</h2>
-<p>يعرض الموقع إعلانات من شركة Adsterra، وقد تستخدم هذه الشركة ملفات تعريف الارتباط (Cookies) وتقنيات مشابهة لعرض الإعلانات وقياس أدائها. تخضع هذه البيانات لسياسة الخصوصية الخاصة بها. تستطيع حذف ملفات تعريف الارتباط أو حظرها من إعدادات متصفحك.</p>
-<h2>خدمات خارجية</h2>
-<p>لجلب معلومات المقطع وملفه يتصل متصفحك أو خادمنا بخدمة خارجية (tikwm.com) وبخوادم تيك توك، ولكلٍّ منها سياساته الخاصة.</p>
-<h2>الأطفال</h2>
-<p>الموقع غير موجّه لمن هم دون ١٣ عاماً.</p>
-<h2>التغييرات</h2>
-<p>قد نحدّث هذه السياسة، وسيظهر تاريخ آخر تحديث أعلى الصفحة.</p>
-"""
-
-TERMS_BODY = """
-<p>باستخدامك موقع «حمّلها» فإنك توافق على هذه الشروط.</p>
-<h2>الاستخدام المسموح</h2>
-<ul>
-  <li>الموقع أداة لحفظ مقاطع تيك توك للاستخدام الشخصي.</li>
-  <li>أنت مسؤول عن التأكد من أن لديك الحق في تحميل المقطع واستخدامه، كأن يكون من مقاطعك أو لديك إذن صاحبه.</li>
-  <li>يُمنع استخدام المقاطع المحمّلة بما ينتهك حقوق أصحابها، مثل إعادة نشرها على أنها لك أو استخدامها تجارياً دون إذن.</li>
-</ul>
-<h2>الملكية</h2>
-<p>«حمّلها» غير تابع لتيك توك ولا لشركة ByteDance. حقوق المقاطع محفوظة لأصحابها.</p>
-<h2>إخلاء المسؤولية</h2>
-<p>الموقع مقدَّم «كما هو» دون ضمانات، وقد يتوقف أو يتغير في أي وقت. لا نتحمل مسؤولية أي استخدام للمقاطع المحمّلة.</p>
-<h2>الإعلانات</h2>
-<p>الإعلانات المعروضة مقدّمة من طرف ثالث، ولسنا مسؤولين عن محتوى المواقع التي توصلك إليها.</p>
-"""
+def plans_html():
+    out = []
+    for pid, p in PLANS.items():
+        perks = ["تحميل بلا حد", "أعلى جودة متاحة", "كل المنصات الأربع"]
+        tag = '<span class="tag">الأكثر طلباً</span>' if p.get("best") else ""
+        out.append(
+            f'<div class="plan{" best" if p.get("best") else ""}">{tag}'
+            f'<span class="pname">باقة {p["name"]}</span>'
+            f'<span class="price">{p["price"]} <small>ر.س</small></span>'
+            f'<span class="per">{p["days"]} يوم · {p["per"]}</span>'
+            f'<ul>{"".join(f"<li>{x}</li>" for x in perks)}</ul>'
+            f'<a class="btn {"btn-main" if p.get("best") else "btn-dark"}" href="/plans?plan={pid}">اشترك</a></div>')
+    return "".join(out)
 
 
-def legal(title, body):
-    return Response(LEGAL_PAGE.replace("__TITLE__", title).replace("__BODY__", body), mimetype="text/html")
+def page(title, body, narrow=True, robots="index,follow", status=200):
+    return Response(pages.shell(title, body, narrow, robots), status=status, mimetype="text/html")
 
 
 @app.get("/")
 def index():
-    return Response(PAGE, mimetype="text/html")
+    return Response(pages.index(plans_html(), FREE_DAILY), mimetype="text/html")
 
 
 @app.get("/privacy")
 def privacy():
-    return legal("سياسة الخصوصية", PRIVACY_BODY)
+    return page("سياسة الخصوصية", pages.PRIVACY_BODY, narrow=False)
 
 
 @app.get("/terms")
 def terms():
-    return legal("شروط الاستخدام", TERMS_BODY)
+    return page("شروط الاستخدام", pages.TERMS_BODY, narrow=False)
+
+
+@app.get("/api/me")
+def api_me():
+    sub = current_sub()
+    if sub:
+        return jsonify(subscribed=True, plan=sub["plan"], expires_label=expiry_label(sub))
+    try:
+        used = store.used(client_key(), today())
+    except Exception:
+        app.logger.exception("usage read failed")
+        used = 0
+    return jsonify(subscribed=False, free_limit=FREE_DAILY, free_left=max(0, FREE_DAILY - used))
+
+
+@app.post("/claim")
+def claim():
+    """Called right before a download. Subscribers always pass; free users use one of today's downloads."""
+    if current_sub():
+        return jsonify(token=make_token())
+    try:
+        n = store.consume(client_key(), today(), FREE_DAILY)
+    except Exception:
+        app.logger.exception("consume failed")
+        return jsonify(error="حدث خطأ، حاول مرة أخرى."), 500
+    if n < 0:
+        return jsonify(error="limit", free_left=0), 402
+    return jsonify(token=make_token(), free_left=max(0, FREE_DAILY - n))
 
 
 @app.post("/info")
 def info():
-    url = _check_url()
+    url, platform = _url_from_form()
     if not url:
         return jsonify(error=BAD_URL), 400
-    try:
-        meta = tikwm_info(url)
-    except SlideshowError:
-        return jsonify(error="هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط."), 400
-    except Exception:
-        app.logger.exception("tikwm info failed, trying yt-dlp")
+    hd = current_sub() is not None
+    meta = None
+    if platform == "tiktok":
         try:
-            meta = ytdlp_info(url)
+            meta = tikwm_info(url, hd)
+        except SlideshowError:
+            return jsonify(error=SLIDESHOW), 400
         except Exception:
-            app.logger.exception("yt-dlp info failed")
-            return jsonify(error=NOT_FOUND), 500
-    return jsonify(title=meta["title"], author=meta["author"], thumbnail=meta["thumbnail"])
-
-
-PROXY_HOSTS = ("tikwm.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokv.com", "tiktokv.us", "muscdn.com")
+            app.logger.exception("tikwm info failed, trying yt-dlp")
+    if meta is None:
+        try:
+            meta = ytdlp_info(url, hd)
+        except LookupError:
+            return jsonify(error=NO_VIDEO), 404
+        except Exception as e:
+            app.logger.warning("yt-dlp info failed (%s): %s", platform, e)
+            return jsonify(error=BLOCKED.get(platform, NOT_FOUND)), 502
+    meta["platform"] = platform
+    return jsonify(meta)
 
 
 def _stream(upstream):
@@ -494,76 +302,80 @@ def _stream(upstream):
         upstream.close()
 
 
+def _host_allowed(host):
+    host = (host or "").lower()
+    return any(host == h or host.endswith("." + h) for h in PROXY_HOSTS)
+
+
 @app.get("/proxy")
 def proxy():
-    """Relay a video file the browser found but couldn't save itself (only TikTok video hosts)."""
+    """Relay a video file the browser found but couldn't save itself (known video CDNs only)."""
+    if not token_ok(request.args.get("t")):
+        return jsonify(error="انتهت صلاحية الطلب، اضغط حفظ مرة ثانية."), 403
     target = request.args.get("u", "")
     parts = urllib.parse.urlparse(target)
-    host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or not any(host == h or host.endswith("." + h) for h in PROXY_HOSTS):
+    if parts.scheme != "https" or not _host_allowed(parts.hostname):
         return jsonify(error=BAD_URL), 400
+    referer = TIKWM + "/" if "tik" in (parts.hostname or "") else None
+    headers = {"User-Agent": UA}
+    if referer:
+        headers["Referer"] = referer
     try:
-        req = urllib.request.Request(target, headers={"User-Agent": UA, "Referer": TIKWM + "/"})
-        upstream = urllib.request.urlopen(req, timeout=60)
+        upstream = urllib.request.urlopen(urllib.request.Request(target, headers=headers), timeout=60)
     except Exception:
         app.logger.exception("proxy fetch failed")
         return jsonify(error="تعذّر تحميل المقطع."), 502
-    headers = {}
+    out = {}
     length = upstream.headers.get("Content-Length")
     if length:
-        headers["Content-Length"] = length
-    return Response(_stream(upstream), mimetype="video/mp4", headers=headers)
+        out["Content-Length"] = length
+    return Response(_stream(upstream), mimetype="video/mp4", headers=out)
 
 
 @app.post("/download")
 def download():
-    url = _check_url()
+    if not token_ok(request.form.get("t")):
+        return jsonify(error="انتهت صلاحية الطلب، اضغط حفظ مرة ثانية."), 403
+    url, platform = _url_from_form()
     if not url:
         return jsonify(error=BAD_URL), 400
+    hd = current_sub() is not None
 
-    # First choice: stream the file through tikwm.
-    try:
-        meta = tikwm_info(url)
-        req = urllib.request.Request(meta["video"], headers={"User-Agent": UA, "Referer": TIKWM + "/"})
-        upstream = urllib.request.urlopen(req, timeout=60)
-
-        def stream():
-            try:
-                while True:
-                    chunk = upstream.read(64 * 1024)
-                    if not chunk:
-                        break
-                    yield chunk
-            finally:
-                upstream.close()
-
-        headers = {"Content-Disposition": f'attachment; filename="hammilha_{meta["id"]}.mp4"'}
-        length = upstream.headers.get("Content-Length")
-        if length:
-            headers["Content-Length"] = length
-        return Response(stream(), mimetype="video/mp4", headers=headers)
-    except SlideshowError:
-        return jsonify(error="هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط."), 400
-    except Exception:
-        app.logger.exception("tikwm download failed, trying yt-dlp")
-
-    # Fallback: yt-dlp straight from TikTok.
+    if platform == "tiktok":
+        try:
+            meta = tikwm_info(url, hd)
+            req = urllib.request.Request(meta["video"], headers={"User-Agent": UA, "Referer": TIKWM + "/"})
+            upstream = urllib.request.urlopen(req, timeout=60)
+            headers = {"Content-Disposition": f'attachment; filename="hammilha_tiktok_{meta["id"]}.mp4"'}
+            length = upstream.headers.get("Content-Length")
+            if length:
+                headers["Content-Length"] = length
+            return Response(_stream(upstream), mimetype="video/mp4", headers=headers)
+        except SlideshowError:
+            return jsonify(error=SLIDESHOW), 400
+        except Exception:
+            app.logger.exception("tikwm download failed, trying yt-dlp")
 
     file_id = uuid.uuid4().hex
     opts = {
         "outtmpl": os.path.join(DOWNLOAD_DIR, file_id + ".%(ext)s"),
-        "format": "best[ext=mp4]/best",
+        "format": ytdlp_format(hd),
         "noplaylist": True,
+        "playlist_items": "1",
         "quiet": True,
         "no_warnings": True,
+        "max_filesize": 300 * 1024 * 1024,
+        "http_headers": {"User-Agent": UA},
     }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             meta = ydl.extract_info(url, download=True)
+            if meta.get("_type") == "playlist":
+                meta = next(e for e in meta.get("entries") or [] if e)
             path = ydl.prepare_filename(meta)
-    except Exception:
-        app.logger.exception("yt-dlp download failed")
-        return jsonify(error="تعذّر تحميل المقطع. قد يكون خاصاً أو محذوفاً، أو الرابط غير صالح."), 500
+    except Exception as e:
+        app.logger.warning("yt-dlp download failed (%s): %s", platform, e)
+        return jsonify(error=BLOCKED.get(platform, NOT_FOUND)), 502
 
     if not os.path.exists(path):
         return jsonify(error="لم يُعثر على الملف بعد التحميل."), 500
@@ -577,7 +389,258 @@ def download():
         return response
 
     ext = os.path.splitext(path)[1] or ".mp4"
-    return send_file(path, as_attachment=True, download_name=f"hammilha_{meta.get('id', 'video')}{ext}")
+    return send_file(path, as_attachment=True, download_name=f"hammilha_{platform}_{meta.get('id', 'video')}{ext}")
+
+
+# ---------------------------------------------------------------- subscriptions
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def base_url():
+    if BASE_URL:
+        return BASE_URL
+    root = request.host_url.rstrip("/")
+    return root.replace("http://", "https://", 1) if "localhost" not in root and "127.0.0.1" not in root else root
+
+
+def checkout_form(selected="month", name="", email="", error=""):
+    opts = []
+    for pid, p in PLANS.items():
+        chk = " checked" if pid == selected else ""
+        opts.append(
+            f'<label class="opt"><input type="radio" name="plan" value="{pid}"{chk}>'
+            f'<span class="o-name">باقة {p["name"]} <small style="color:var(--muted);font-weight:500">· {p["days"]} يوم</small></span>'
+            f'<span class="o-price">{p["price"]} <small>ر.س</small></span></label>')
+    err = f'<div class="alert" role="alert">{html.escape(error)}</div>' if error else ""
+    sub = current_sub()
+    already = (f'<div class="ok">عندك اشتراك فعّال لين {expiry_label(sub)}. إذا اشتريت باقة جديدة تنضاف مدتها على الباقي.</div>'
+               if sub else "")
+    off = "" if TAP_SECRET_KEY else '<div class="alert">الدفع غير مفعّل حالياً. جرّب بعد شوي.</div>'
+    return f"""
+<a class="back" href="/#plans">→ الرجوع</a>
+<h1>اشترك في حمّلها</h1>
+<p>تحميل بلا حد وبأعلى جودة من تيك توك وانستقرام وإكس وسناب.</p>
+{already}{off}{err}
+<form class="card" method="post" action="/checkout">
+  <div class="choice">{''.join(opts)}</div>
+  <label>الاسم<input type="text" name="name" required maxlength="60" autocomplete="given-name" value="{html.escape(name)}"></label>
+  <label>البريد الإلكتروني <small>يوصلك عليه إيصال الدفع</small>
+    <input class="ltr" type="email" name="email" required maxlength="120" autocomplete="email" inputmode="email" value="{html.escape(email)}"></label>
+  <button class="btn btn-main" type="submit"{" disabled" if not TAP_SECRET_KEY else ""}>ادفع الحين</button>
+  <p class="note">الدفع عن طريق Tap بمدى أو أبل باي أو البطاقة. الاشتراك ما يتجدد تلقائياً.
+  بالدفع أنت توافق على <a href="/terms" style="text-decoration:underline">شروط الاستخدام</a>.</p>
+</form>"""
+
+
+@app.get("/plans")
+def plans_page():
+    sel = request.args.get("plan", "month")
+    return page("الباقات", checkout_form(sel if sel in PLANS else "month"), robots="noindex")
+
+
+def tap(method, path, body=None):
+    req = urllib.request.Request(
+        TAP_API + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": "Bearer " + TAP_SECRET_KEY, "Content-Type": "application/json",
+                 "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.load(e)
+        except Exception:
+            return e.code, {}
+
+
+@app.post("/checkout")
+def checkout():
+    plan = request.form.get("plan", "")
+    name = (request.form.get("name") or "").strip()[:60]
+    email = (request.form.get("email") or "").strip().lower()[:120]
+    if plan not in PLANS:
+        return page("الباقات", checkout_form(error="اختر باقة."), robots="noindex", status=400)
+    if not name or not EMAIL_RE.match(email):
+        return page("الباقات", checkout_form(plan, name, email, "اكتب اسمك وبريد إلكتروني صحيح."),
+                    robots="noindex", status=400)
+    if not TAP_SECRET_KEY:
+        return page("الباقات", checkout_form(plan, name, email), robots="noindex", status=503)
+
+    p = PLANS[plan]
+    order_id = "ord_" + uuid.uuid4().hex[:20]
+    store.create_order({"id": order_id, "email": email, "name": name, "plan": plan,
+                        "amount": p["price"], "status": "pending"})
+    root = base_url()
+    status, res = tap("POST", "/charges/", {
+        "amount": p["price"],
+        "currency": "SAR",
+        "customer_initiated": True,
+        "threeDSecure": True,
+        "save_card": False,
+        "description": f"اشتراك حمّلها - باقة {p['name']}",
+        "metadata": {"order": order_id, "plan": plan},
+        "reference": {"transaction": order_id, "order": order_id},
+        "receipt": {"email": True, "sms": False},
+        "customer": {"first_name": name, "email": email},
+        "source": {"id": "src_all"},
+        "post": {"url": root + "/pay/webhook"},
+        "redirect": {"url": root + "/pay/return"},
+    })
+    pay_url = (res.get("transaction") or {}).get("url")
+    if status not in (200, 201) or not pay_url:
+        app.logger.error("tap create charge failed: %s %s", status, res)
+        store.mark_order(order_id, "failed")
+        return page("الباقات", checkout_form(plan, name, email, "ما قدرنا نفتح صفحة الدفع. حاول مرة ثانية."),
+                    robots="noindex", status=502)
+    store.set_order_charge(order_id, res.get("id"))
+    return redirect(pay_url, code=303)
+
+
+def new_code():
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    raw = "".join(secrets.choice(alphabet) for _ in range(12))
+    return f"HML-{raw[:4]}-{raw[4:8]}-{raw[8:]}"
+
+
+def activate(charge_id):
+    """Verify a charge with Tap and create the subscription. Safe to call more than once.
+    Returns (sub, None) on success or (None, reason)."""
+    if not charge_id or not re.match(r"^chg_[A-Za-z0-9]+$", charge_id):
+        return None, "bad"
+    existing = store.get_sub_by_charge(charge_id)
+    if existing:
+        return existing, None
+    status, ch = tap("GET", "/charges/" + charge_id)
+    if status != 200:
+        app.logger.error("tap retrieve failed: %s %s", status, ch)
+        return None, "error"
+    if ch.get("status") != "CAPTURED":
+        return None, (ch.get("status") or "unknown").lower()
+    order_id = (ch.get("metadata") or {}).get("order") or (ch.get("reference") or {}).get("order")
+    order = store.get_order(order_id) if order_id else None
+    if not order:
+        app.logger.error("charge %s has no matching order (%s)", charge_id, order_id)
+        return None, "error"
+    plan = PLANS.get(order["plan"])
+    try:
+        paid = float(ch.get("amount"))
+    except (TypeError, ValueError):
+        paid = -1
+    if not plan or ch.get("currency") != "SAR" or abs(paid - float(plan["price"])) > 0.001:
+        app.logger.error("charge %s amount/plan mismatch", charge_id)
+        return None, "error"
+    start = now_utc()
+    last = store.latest_expiry_for_email(order["email"])
+    if last and last > start:
+        start = last
+    sub = {"code": new_code(), "email": order["email"], "plan": order["plan"],
+           "expires_at": start + timedelta(days=plan["days"]), "charge_id": charge_id}
+    if not store.insert_sub(sub):
+        return store.get_sub_by_charge(charge_id), None
+    store.mark_order(order_id, "paid")
+    return store.get_sub_by_charge(charge_id) or sub, None
+
+
+def set_sub_cookie(resp, sub):
+    resp.set_cookie(COOKIE, sub["code"], max_age=400 * 24 * 3600, httponly=True, samesite="Lax",
+                    secure=request.is_secure or request.headers.get("X-Forwarded-Proto") == "https")
+    return resp
+
+
+@app.get("/pay/return")
+def pay_return():
+    charge_id = request.args.get("tap_id", "")
+    try:
+        sub, why = activate(charge_id)
+    except Exception:
+        app.logger.exception("activation failed")
+        sub, why = None, "error"
+    if not sub:
+        if why in ("initiated", "in_progress", "unknown"):
+            msg = "الدفع لسه ما اكتمل. إذا انخصم المبلغ، حدّث الصفحة بعد دقيقة."
+        elif why == "error":
+            msg = "صار خطأ أثناء تفعيل اشتراكك. إذا انخصم المبلغ، راسلنا على msharialkhaldi11@gmail.com ونفعّله لك."
+        else:
+            msg = "الدفع ما تم، وما انخصم منك شي. تقدر تحاول مرة ثانية."
+        body = f"""<div class="big" aria-hidden="true">⚠️</div><h1>ما اكتمل الاشتراك</h1>
+<div class="alert">{msg}</div>
+<a class="btn btn-main" href="/plans">حاول مرة ثانية</a>"""
+        return page("الدفع", body, robots="noindex")
+    plan = PLANS.get(sub["plan"], {"name": ""})
+    body = f"""<div class="big" aria-hidden="true">🎉</div>
+<h1>اشتراكك فعّال</h1>
+<div class="ok">باقة {plan["name"]} · ينتهي {expiry_label(sub)}</div>
+<div class="card">
+  <p><b>كود اشتراكك:</b></p>
+  <div class="code">{html.escape(sub["code"])}</div>
+  <p class="note">اشتراكك مفعّل في هذا الجهاز. صوّر الكود أو احفظه، عشان تفعّل اشتراكك في جهاز ثاني أو لو مسحت بيانات المتصفح، من صفحة «استرجاع اشتراك».</p>
+</div>
+<a class="btn btn-main" href="/">ابدأ التحميل</a>"""
+    return set_sub_cookie(page("اشتراكك فعّال", body, robots="noindex"), sub)
+
+
+@app.post("/pay/webhook")
+def pay_webhook():
+    # Never trust the posted body: take the charge id and check it with Tap ourselves.
+    data = request.get_json(silent=True) or {}
+    charge_id = data.get("id", "")
+    try:
+        activate(charge_id)
+    except Exception:
+        app.logger.exception("webhook activation failed")
+    return "", 200
+
+
+def restore_body(error="", code=""):
+    err = f'<div class="alert" role="alert">{html.escape(error)}</div>' if error else ""
+    return f"""<a class="back" href="/">→ الرجوع</a>
+<h1>استرجاع اشتراك</h1>
+<p>اكتب كود الاشتراك اللي طلع لك بعد الدفع، ويتفعّل اشتراكك في هذا الجهاز.</p>
+{err}
+<form class="card" method="post" action="/restore">
+  <label>كود الاشتراك<input class="ltr" type="text" name="code" required maxlength="40" placeholder="HML-XXXX-XXXX-XXXX"
+    autocomplete="off" autocapitalize="characters" spellcheck="false" value="{html.escape(code)}"></label>
+  <button class="btn btn-main" type="submit">فعّل</button>
+  <p class="note">ضاع منك الكود؟ راسلنا على msharialkhaldi11@gmail.com من البريد اللي اشتركت فيه.</p>
+</form>"""
+
+
+@app.get("/restore")
+def restore_page():
+    return page("استرجاع اشتراك", restore_body(), robots="noindex")
+
+
+_restore_hits = {}
+
+
+@app.post("/restore")
+def restore():
+    # Light brute-force guard: 10 tries per visitor per hour (per server process).
+    key, hour = client_key(), int(time.time() // 3600)
+    n = _restore_hits.get((key, hour), 0)
+    if n >= 10:
+        return page("استرجاع اشتراك", restore_body("محاولات كثيرة. جرّب بعد ساعة."), robots="noindex", status=429)
+    _restore_hits[(key, hour)] = n + 1
+    if len(_restore_hits) > 5000:
+        _restore_hits.clear()
+
+    raw = re.sub(r"[^A-Z0-9]", "", (request.form.get("code") or "").upper())[:40]
+    if raw.startswith("HML"):
+        raw = raw[3:]
+    code = f"HML-{raw[:4]}-{raw[4:8]}-{raw[8:]}" if len(raw) == 12 else ""
+    sub = store.get_sub(code) if code else None
+    if not sub:
+        return page("استرجاع اشتراك", restore_body("الكود غير صحيح. تأكد منه وحاول مرة ثانية.", code),
+                    robots="noindex", status=404)
+    if parse_iso(sub["expires_at"]) <= now_utc():
+        return page("استرجاع اشتراك", restore_body(f"هذا الاشتراك انتهى في {expiry_label(sub)}.", code),
+                    robots="noindex", status=410)
+    body = f"""<div class="big" aria-hidden="true">✅</div><h1>رجع اشتراكك</h1>
+<div class="ok">اشتراكك مفعّل في هذا الجهاز لين {expiry_label(sub)}.</div>
+<a class="btn btn-main" href="/">ابدأ التحميل</a>"""
+    return set_sub_cookie(page("رجع اشتراكك", body, robots="noindex"), sub)
 
 
 if __name__ == "__main__":

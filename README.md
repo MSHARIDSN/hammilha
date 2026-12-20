@@ -1,20 +1,22 @@
-# حمّلها — محمّل تيك توك
+# حمّلها
 
-صُمّم بواسطة MSHARIDSN
+موقع لتحميل المقاطع من تيك توك وانستقرام وإكس وسناب شات، بدون إعلانات، مع تحميلات مجانية يومية وباقات اشتراك تُدفع عن طريق Tap.
 
-موقع تلصق فيه رابط مقطع تيك توك فيحمّله لك بصيغة MP4.
+## الملفات
+- `app.py`: الخادم (التحميل، الحد المجاني، الدفع، الاشتراكات)
+- `pages.py`: صفحات الموقع
+- `store.py`: حفظ الطلبات والاشتراكات (Supabase، أو SQLite للتجربة)
 
-## رفعه أونلاين من الجوال (مجاناً)
+## متغيرات البيئة في Render
+| المتغير | وش هو |
+|---|---|
+| `TAP_SECRET_KEY` | المفتاح السري من لوحة Tap (يبدأ بـ `sk_live_` أو `sk_test_` للتجربة) |
+| `SUPABASE_URL` | رابط مشروع Supabase |
+| `SUPABASE_SERVICE_KEY` | مفتاح service_role من Supabase ← Settings ← API |
+| `SECRET_KEY` | أي نص عشوائي طويل |
+| `BASE_URL` | رابط الموقع، مثل `https://hammilha.onrender.com` |
+| `FREE_DAILY` | عدد التحميلات المجانية باليوم (الافتراضي 3) |
 
-1. **GitHub:** أنشئ مستودعاً جديداً باسم `hammilha`، ثم Add file ← Upload files وارفع الملفات الثلاثة.
-2. **Render:** سجّل في render.com بحساب GitHub ← New ← Web Service ← اختر المستودع.
-   - Name: `msharidsn` (يصير الرابط msharidsn.onrender.com)
-   - Build Command: `pip install -r requirements.txt`
-   - Start Command: `gunicorn app:app --timeout 120`
-   - Instance Type: Free ← Deploy
+الأسعار تتعدّل من `PLANS` في أول `app.py`.
 
-## ملاحظات
-
-- الخطة المجانية تنام بعد فترة بلا زيارات، فأول فتح بعدها يأخذ قرابة دقيقة.
-- إذا توقف التحميل، حدّث yt-dlp بإعادة النشر من Render (Manual Deploy ← Clear build cache & deploy).
-- حمّل فقط مقاطعك أو المقاطع التي لديك إذن بها.
+Start command: `gunicorn app:app --timeout 120`
