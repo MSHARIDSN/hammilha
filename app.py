@@ -233,7 +233,9 @@ def instagram_embed_info(url):
         vm = re.search(r'<video[^>]+src="([^"]+)"', page)
         video = html.unescape(vm.group(1)) if vm else ""
     if not video:
-        if re.search(r'\\*"is_video\\*"\s*:\s*false', page) or 'class="EmbeddedMediaImage"' in page:
+        says_photo = re.search(r'\\*"is_video\\*"\s*:\s*false', page)
+        says_video = re.search(r'\\*"is_video\\*"\s*:\s*true', page) or "GraphVideo" in page or "XDTGraphVideo" in page
+        if says_photo and not says_video:
             raise LookupError("photo post")
         raise ValueError("instagram embed: no video found")
     um = re.search(r'\\*"username\\*"\s*:\s*\\*"([A-Za-z0-9_.]+)', page)
