@@ -857,6 +857,138 @@ def restore():
     return set_sub_cookie(page("رجع اشتراكك", body, robots="noindex"), sub)
 
 
+# ---------------------------------------------------------------- app (install on the home screen)
+
+MANIFEST = {
+    "name": "حمّلها",
+    "short_name": "حمّلها",
+    "description": "حمّل الصور والفيديو من تيك توك وانستقرام وإكس وسناب.",
+    "lang": "ar",
+    "dir": "rtl",
+    "id": "/",
+    "start_url": "/?source=app",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "portrait",
+    "background_color": "#1B1640",
+    "theme_color": "#1B1640",
+    "icons": [
+        {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+    "shortcuts": [
+        {"name": "الباقات", "url": "/plans", "icons": [{"src": "/static/icon-192.png", "sizes": "192x192"}]},
+        {"name": "حسابي", "url": "/account", "icons": [{"src": "/static/icon-192.png", "sizes": "192x192"}]},
+    ],
+    # Android: share a post from TikTok/Instagram/X/Snapchat straight to the app.
+    "share_target": {"action": "/share", "method": "GET", "params": {"title": "title", "text": "text", "url": "url"}},
+}
+
+SW_JS = r"""
+const CACHE = 'hammilha-v1';
+const OFFLINE = '/offline';
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll([OFFLINE, '/static/mark.svg', '/static/icon-192.png'])).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const r = e.request;
+  if (r.method !== 'GET') return;
+  if (r.mode === 'navigate') {
+    e.respondWith(fetch(r).catch(() => caches.match(OFFLINE)));
+    return;
+  }
+  const u = new URL(r.url);
+  if (u.origin === location.origin && u.pathname.startsWith('/static/')) {
+    e.respondWith(caches.match(r).then(hit => hit || fetch(r).then(res => {
+      const copy = res.clone(); caches.open(CACHE).then(c => c.put(r, copy)); return res;
+    })));
+  }
+});
+"""
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return Response(json.dumps(MANIFEST, ensure_ascii=False), mimetype="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return Response(SW_JS, mimetype="text/javascript", headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/offline")
+def offline():
+    body = """<div class="big" aria-hidden="true">📡</div><h1>ما فيه إنترنت</h1>
+<p>«حمّلها» يحتاج اتصال عشان يجيب الصور والمقاطع. تأكد من الشبكة وارجع جرّب.</p>
+<a class="btn btn-main" href="/">حاول مرة ثانية</a>"""
+    return page("ما فيه اتصال", body, robots="noindex")
+
+
+URL_IN_TEXT = re.compile(r"https?://\S+")
+
+
+@app.get("/share")
+def share_target():
+    for key in ("url", "text", "title"):
+        m = URL_IN_TEXT.search(request.args.get(key, ""))
+        if m:
+            return redirect("/?" + urllib.parse.urlencode({"u": m.group(0).rstrip(").,،")}), code=303)
+    return redirect("/", code=303)
+
+
+@app.get("/account")
+def account():
+    sub = current_sub()
+    if sub:
+        plan = PLANS.get(sub["plan"], {"name": ""})
+        days_left = max(0, (parse_iso(sub["expires_at"]) - now_utc()).days)
+        body = f"""<h1>حسابي</h1>
+<div class="card acc-hero pro">
+  <span class="acc-tag">مشترك</span>
+  <strong>باقة {plan["name"]}</strong>
+  <p>تحميل بلا حد وبأعلى جودة. ينتهي اشتراكك في {expiry_label(sub)}، يعني باقي لك {days_left} يوم.</p>
+</div>
+<div class="card">
+  <p><b>كود اشتراكك</b></p>
+  <div class="code">{html.escape(sub["code"])}</div>
+  <p class="note">استخدم الكود عشان تفعّل اشتراكك في جهاز ثاني من «استرجاع اشتراك». لا ترسله لأحد.</p>
+  <button type="button" class="btn btn-line" id="copyCode" data-code="{html.escape(sub["code"])}">نسخ الكود</button>
+</div>
+<a class="btn btn-main" href="/plans">مدّد اشتراكك</a>
+<script>document.getElementById('copyCode').onclick=function(){{var b=this;navigator.clipboard.writeText(b.dataset.code).then(function(){{b.textContent='تم النسخ ✓';setTimeout(function(){{b.textContent='نسخ الكود'}},2000)}})}};</script>"""
+    else:
+        try:
+            used = store.used(client_key(), today())
+        except Exception:
+            used = 0
+        left = max(0, FREE_DAILY - used)
+        body = f"""<h1>حسابي</h1>
+<div class="card acc-hero">
+  <span class="acc-tag">مجاني</span>
+  <strong>باقي لك {left} من {FREE_DAILY} اليوم</strong>
+  <p>تتجدد تحميلاتك المجانية كل يوم الساعة ١٢ بالليل بتوقيت السعودية.</p>
+</div>
+<a class="btn btn-main" href="/plans">اشترك وحمّل بلا حد</a>
+<div class="card">
+  <p><b>اشتركت قبل؟</b></p>
+  <p class="note">إذا غيّرت جوالك أو مسحت بيانات المتصفح، فعّل اشتراكك من جديد بالكود اللي وصلك بعد الدفع.</p>
+  <a class="btn btn-line" href="/restore">عندي كود اشتراك</a>
+</div>"""
+    body += """
+<div class="card links-card">
+  <a href="/#faq">الأسئلة الشائعة</a>
+  <a href="mailto:msharialkhaldi11@gmail.com">تواصل معنا</a>
+  <a href="/terms">شروط الاستخدام</a>
+  <a href="/privacy">سياسة الخصوصية</a>
+</div>"""
+    return page("حسابي", body, robots="noindex")
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)

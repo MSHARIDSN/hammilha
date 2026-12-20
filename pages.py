@@ -1,6 +1,16 @@
 """HTML for حمّلها. Kept apart from app.py so the logic stays readable."""
 
-FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
+APP_META = ('<link rel="manifest" href="/manifest.webmanifest">'
+            '<meta name="theme-color" content="#1B1640">'
+            '<link rel="icon" href="/static/icon.svg" type="image/svg+xml">'
+            '<link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">'
+            '<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">'
+            '<meta name="apple-mobile-web-app-capable" content="yes">'
+            '<meta name="mobile-web-app-capable" content="yes">'
+            '<meta name="apple-mobile-web-app-title" content="حمّلها">'
+            '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">')
+
+FONTS = APP_META + ('<link rel="preconnect" href="https://fonts.googleapis.com">'
          '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
          '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lalezar&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">')
 
@@ -26,12 +36,38 @@ BASE_CSS = r"""
            padding:18px max(20px, env(safe-area-inset-right)) 18px max(20px, env(safe-area-inset-left)); }
   header .wrap { display:flex; align-items:center; justify-content:space-between; gap:14px 20px; flex-wrap:wrap; }
   .logo { display:flex; align-items:center; gap:10px; color:#fff; }
-  .logo-mark { width:42px; height:42px; border-radius:13px; background:var(--accent); display:flex; align-items:center; justify-content:center;
-               box-shadow:inset 0 -4px 0 rgba(0,0,0,.18); }
+  .logo-mark { width:46px; height:46px; display:block; }
   .logo-text { font-family:var(--display); font-size:32px; line-height:1; }
   nav { display:flex; gap:20px; font-size:15px; font-weight:500; flex-wrap:wrap; }
   nav a { color:var(--haze); } nav a:hover { color:#fff; }
   nav .pro-link { color:var(--sun); font-weight:700; }
+  .install { display:inline-flex; align-items:center; gap:7px; background:rgba(255,255,255,.1); color:#fff; border:1px solid rgba(255,255,255,.2);
+             border-radius:12px; padding:9px 14px; font:600 14px var(--body); cursor:pointer; }
+  .install:hover { background:rgba(255,255,255,.16); }
+  @media (display-mode: standalone) { .install { display:none !important; } }
+  .tabbar { display:none; }
+  @media (max-width: 760px) {
+    .topnav { display:none; }
+    header .wrap { flex-wrap:nowrap; }
+    body { padding-bottom:calc(74px + env(safe-area-inset-bottom)); }
+    .tabbar { display:flex; position:fixed; z-index:40; bottom:0; left:0; right:0; gap:4px;
+              padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:rgba(27,22,64,.92);
+              -webkit-backdrop-filter:blur(16px) saturate(1.4); backdrop-filter:blur(16px) saturate(1.4); border-top:1px solid rgba(255,255,255,.08); }
+    .tabbar a { flex:1; display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 0 4px; border-radius:14px;
+                color:var(--haze); font-size:12px; font-weight:600; }
+    .tabbar svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round; }
+    .tabbar a.on { color:#fff; background:rgba(255,255,255,.08); }
+    .tabbar a.on svg { stroke:var(--sun); }
+  }
+  .sheet-bg { position:fixed; inset:0; z-index:60; background:rgba(14,11,36,.55); }
+  .sheet { position:fixed; z-index:61; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); max-width:460px; margin:0 auto;
+           background:var(--card); color:var(--ink); border-radius:28px; padding:24px; display:flex; flex-direction:column; align-items:center; gap:12px;
+           box-shadow:0 30px 60px -20px rgba(0,0,0,.6); text-align:right; }
+  .sheet img { border-radius:16px; }
+  .sheet strong { font-family:var(--display); font-weight:400; font-size:26px; }
+  .sheet ol { align-self:stretch; margin:0; padding-inline-start:22px; display:flex; flex-direction:column; gap:8px; font-size:16px; line-height:1.7; color:var(--muted); }
+  .sheet ol svg { vertical-align:-3px; color:var(--accent); }
+  .sheet .btn { align-self:stretch; flex:0 0 auto; }
   h1 { margin:0; font-family:var(--display); font-weight:400; line-height:1.08; text-wrap:balance; }
   h2 { margin:0; font-family:var(--display); font-weight:400; font-size:clamp(34px,6vw,44px); line-height:1.15; }
   .btn { min-height:54px; border:0; border-radius:16px; font-family:inherit; font-size:16px; font-weight:700; cursor:pointer;
@@ -76,17 +112,20 @@ BASE_CSS = r"""
 HEADER = r"""
 <header>
   <div class="wrap">
-    <a class="logo" href="/">
-      <div class="logo-mark" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
-      </div>
+    <a class="logo" href="/" aria-label="حمّلها، الرئيسية">
+      <img class="logo-mark" src="/static/mark.svg" alt="" width="46" height="46">
       <span class="logo-text">حمّلها</span>
     </a>
-    <nav>
+    <nav class="topnav">
       <a href="/#how">طريقة الاستخدام</a>
       <a href="/#faq">أسئلة شائعة</a>
-      <a class="pro-link" href="/#plans">الباقات</a>
+      <a href="/account">حسابي</a>
+      <a class="pro-link" href="/plans">الباقات</a>
     </nav>
+    <button type="button" class="install" id="installBtn" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M12 7v7M9 11l3 3 3-3"/></svg>
+      ثبّت التطبيق
+    </button>
   </div>
 </header>"""
 
@@ -94,10 +133,52 @@ FOOTER = r"""
 <footer>
   <div class="wrap">
     <span>صُمّم بواسطة <strong>MSHARIDSN</strong></span>
-    <span class="links"><a href="/restore">استرجاع اشتراك</a> · <a href="/privacy">سياسة الخصوصية</a> · <a href="/terms">شروط الاستخدام</a></span>
-    <span>حمّل فقط مقاطعك أو المقاطع التي لديك إذن بها.</span>
+    <span class="links"><a href="/account">حسابي</a> · <a href="/privacy">سياسة الخصوصية</a> · <a href="/terms">شروط الاستخدام</a></span>
+    <span>حمّل فقط محتواك أو المحتوى اللي عندك إذن فيه.</span>
   </div>
-</footer>"""
+</footer>
+
+<nav class="tabbar" aria-label="التنقل">
+  <a href="/" data-tab="home">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>تحميل</span></a>
+  <a href="/plans" data-tab="plans">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><span>الباقات</span></a>
+  <a href="/account" data-tab="account">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.4-3.6 4.2-5.3 7.5-5.3s6.1 1.7 7.5 5.3"/></svg><span>حسابي</span></a>
+</nav>
+
+<div class="sheet-bg" id="sheetBg" hidden></div>
+<section class="sheet" id="iosSheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+  <img src="/static/icon-192.png" alt="" width="64" height="64">
+  <strong id="sheetTitle">ثبّت «حمّلها» على جوالك</strong>
+  <ol>
+    <li>اضغط زر المشاركة <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/></svg> تحت في سفاري.</li>
+    <li>انزل واختر «إضافة إلى الشاشة الرئيسية».</li>
+    <li>اضغط «إضافة»، ويطلع لك التطبيق بأيقونته.</li>
+  </ol>
+  <button type="button" class="btn btn-dark" id="sheetClose">تمام</button>
+</section>
+
+<script>
+(function () {
+  var p = location.pathname, tab = p === '/' ? 'home' : (p.indexOf('/plans') === 0 ? 'plans' : ((p === '/account' || p === '/restore') ? 'account' : ''));
+  document.querySelectorAll('.tabbar a').forEach(function (a) { if (a.dataset.tab === tab) { a.classList.add('on'); a.setAttribute('aria-current', 'page'); } });
+  var btn = document.getElementById('installBtn'), sheet = document.getElementById('iosSheet'), bg = document.getElementById('sheetBg'), dp = null;
+  var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!standalone && ios) btn.hidden = false;
+  addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); dp = e; if (!standalone) btn.hidden = false; });
+  addEventListener('appinstalled', function () { btn.hidden = true; });
+  function closeSheet() { sheet.hidden = true; bg.hidden = true; btn.focus(); }
+  btn.onclick = function () {
+    if (dp) { dp.prompt(); dp.userChoice.finally(function () { dp = null; btn.hidden = true; }); }
+    else { sheet.hidden = false; bg.hidden = false; document.getElementById('sheetClose').focus(); }
+  };
+  document.getElementById('sheetClose').onclick = closeSheet; bg.onclick = closeSheet;
+  addEventListener('keydown', function (e) { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+})();
+</script>"""
 
 # __PLANS__ is filled by app.py with plan cards.
 INDEX = r"""<!doctype html>
@@ -107,7 +188,6 @@ INDEX = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>حمّلها — حمّل الصور والفيديو من تيك توك وانستقرام وإكس وسناب</title>
 <meta name="description" content="حمّل الصور والفيديو من تيك توك وانستقرام وإكس وسناب شات من جوالك، بدون إعلانات.">
-<meta name="theme-color" content="#F1F3F6">
 __FONTS__
 <style>
 __BASE_CSS__
@@ -556,6 +636,12 @@ async function saveItems(indices, tile) {
 }
 
 $('save').onclick = () => saveItems(current.media.map((_, i) => i));
+
+// Opened from the share menu (Android) or with ?u=: fill the link and start right away.
+(function () {
+  const u = new URLSearchParams(location.search).get('u');
+  if (u) { urlIn.value = u; urlIn.dispatchEvent(new Event('input')); history.replaceState(null, '', '/'); form.requestSubmit(); }
+})();
 </script>
 </body>
 </html>"""
@@ -598,6 +684,16 @@ __BASE_CSS__
           background:var(--tint); border:2px dashed var(--indigo-3); color:var(--indigo); border-radius:16px; padding:16px; text-align:center; user-select:all; }
   .back { font-weight:600; color:var(--accent); align-self:flex-start; }
   .big { font-size:52px; line-height:1; }
+  .acc-hero { background:var(--indigo); border-color:var(--indigo); color:#fff; gap:8px; }
+  .acc-hero.pro { background:linear-gradient(160deg, var(--indigo) 0%, var(--indigo-3) 100%); }
+  .acc-hero strong { font-family:var(--display); font-weight:400; font-size:34px; line-height:1.2; }
+  .acc-hero p { color:var(--haze); }
+  .acc-tag { align-self:flex-start; background:var(--sun); color:var(--indigo); font-weight:700; font-size:13px; border-radius:9px; padding:3px 10px; }
+  .acc-hero.pro .acc-tag { background:var(--mint); }
+  .links-card { padding:6px 22px; gap:0; }
+  .links-card a { padding:15px 0; font-weight:600; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; }
+  .links-card a::after { content:"‹"; color:var(--muted); font-size:20px; line-height:1; }
+  .links-card a:last-child { border-bottom:0; }
 </style>
 </head>
 <body>
