@@ -68,9 +68,9 @@ TIKWM = "https://www.tikwm.com"
 BAD_URL = "الرابط لازم يكون من تيك توك أو انستقرام أو إكس أو سناب شات."
 NOT_FOUND = "ما قدرنا نوصل للمقطع. قد يكون خاصاً أو محذوفاً، أو الرابط غير صالح."
 SLIDESHOW = "هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط."
-NO_VIDEO = "ما لقينا فيديو في هذا الرابط. تأكد أنه رابط مقطع وليس صورة أو حساب."
+NO_VIDEO = "هذا المنشور صور وما فيه فيديو. الموقع يحمّل الفيديوهات بس."
 BLOCKED = {
-    "instagram": "انستقرام رفض الطلب مؤقتاً. تأكد أن الحساب عام، وجرّب بعد دقائق.",
+    "instagram": "انستقرام رفض الطلب. تأكد أن الحساب عام وأن المنشور فيه فيديو، وجرّب بعد دقائق.",
     "x": "ما قدرنا نجيب المقطع من إكس. تأكد أن التغريدة فيها فيديو وأن الحساب عام.",
     "snapchat": "ما قدرنا نجيب المقطع من سناب. تأكد أن المقطع عام (سبوتلايت أو قصة عامة) وجرّب مرة ثانية.",
 }
@@ -201,6 +201,53 @@ def ytdlp_info(url, hd):
     }
 
 
+# ---------------------------------------------------------------- instagram
+
+IG_CODE_RE = re.compile(r"instagram\.com/(?:[A-Za-z0-9_.]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", re.I)
+
+
+def _unescape_js(v):
+    while "\\\\" in v:
+        v = v.replace("\\\\", "\\")
+    v = v.replace("\\/", "/")
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), v)
+
+
+def _js_field(page, name):
+    m = re.search(r'\\*"' + name + r'\\*"\s*:\s*\\*"(https?:.*?)\\*"', page)
+    return _unescape_js(m.group(1)) if m else ""
+
+
+def instagram_embed_info(url):
+    """Read a post from Instagram's public embed page, which is blocked less often than the main site."""
+    m = IG_CODE_RE.search(url)
+    if not m:
+        raise LookupError("no shortcode")
+    code = m.group(1)
+    req = urllib.request.Request(f"https://www.instagram.com/p/{code}/embed/captioned/",
+                                 headers={"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        page = r.read(3_000_000).decode("utf-8", "replace")
+    video = _js_field(page, "video_url")
+    if not video:
+        vm = re.search(r'<video[^>]+src="([^"]+)"', page)
+        video = html.unescape(vm.group(1)) if vm else ""
+    if not video:
+        if re.search(r'\\*"is_video\\*"\s*:\s*false', page) or 'class="EmbeddedMediaImage"' in page:
+            raise LookupError("photo post")
+        raise ValueError("instagram embed: no video found")
+    um = re.search(r'\\*"username\\*"\s*:\s*\\*"([A-Za-z0-9_.]+)', page)
+    return {"id": code, "title": "", "author": um.group(1) if um else "",
+            "thumbnail": _js_field(page, "display_url"), "video": video}
+
+
+def ytdlp_error(platform, e):
+    msg = str(e).lower()
+    if "no video" in msg or "there is no video" in msg or "no media" in msg:
+        return NO_VIDEO, 404
+    return BLOCKED.get(platform, NOT_FOUND), 502
+
+
 # ---------------------------------------------------------------- snapchat
 
 NEXT_DATA_RE = re.compile(r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
@@ -275,6 +322,8 @@ def snapchat_info(url):
     return {"id": re.sub(r"[^A-Za-z0-9_-]", "", vid)[:60] or "video", "title": title[:200],
             "author": who or author, "thumbnail": thumb or "", "video": video}
 
+
+PAGE_READERS = {"snapchat": snapchat_info, "instagram": instagram_embed_info}
 
 # ---------------------------------------------------------------- pages
 
@@ -358,13 +407,13 @@ def info():
             return jsonify(error=SLIDESHOW), 400
         except Exception:
             app.logger.exception("tikwm info failed, trying yt-dlp")
-    if platform == "snapchat":
+    if platform in PAGE_READERS:
         try:
-            meta = snapchat_info(url)
+            meta = PAGE_READERS[platform](url)
         except LookupError:
             return jsonify(error=NO_VIDEO), 404
-        except Exception:
-            app.logger.exception("snapchat page read failed, trying yt-dlp")
+        except Exception as e:
+            app.logger.warning("%s page read failed, trying yt-dlp: %s", platform, e)
     if meta is None:
         try:
             meta = ytdlp_info(url, hd)
@@ -372,7 +421,8 @@ def info():
             return jsonify(error=NO_VIDEO), 404
         except Exception as e:
             app.logger.warning("yt-dlp info failed (%s): %s", platform, e)
-            return jsonify(error=BLOCKED.get(platform, NOT_FOUND)), 502
+            msg, code = ytdlp_error(platform, e)
+            return jsonify(error=msg), code
     meta["platform"] = platform
     return jsonify(meta)
 
@@ -442,19 +492,19 @@ def download():
         except Exception:
             app.logger.exception("tikwm download failed, trying yt-dlp")
 
-    if platform == "snapchat":
+    if platform in PAGE_READERS:
         try:
-            meta = snapchat_info(url)
+            meta = PAGE_READERS[platform](url)
             upstream = urllib.request.urlopen(urllib.request.Request(meta["video"], headers={"User-Agent": UA}), timeout=60)
-            headers = {"Content-Disposition": f'attachment; filename="hammilha_snapchat_{meta["id"]}.mp4"'}
+            headers = {"Content-Disposition": f'attachment; filename="hammilha_{platform}_{meta["id"]}.mp4"'}
             length = upstream.headers.get("Content-Length")
             if length:
                 headers["Content-Length"] = length
             return Response(_stream(upstream), mimetype="video/mp4", headers=headers)
         except LookupError:
             return jsonify(error=NO_VIDEO), 404
-        except Exception:
-            app.logger.exception("snapchat download failed, trying yt-dlp")
+        except Exception as e:
+            app.logger.warning("%s page download failed, trying yt-dlp: %s", platform, e)
 
     file_id = uuid.uuid4().hex
     opts = {
@@ -475,7 +525,8 @@ def download():
             path = ydl.prepare_filename(meta)
     except Exception as e:
         app.logger.warning("yt-dlp download failed (%s): %s", platform, e)
-        return jsonify(error=BLOCKED.get(platform, NOT_FOUND)), 502
+        msg, code = ytdlp_error(platform, e)
+        return jsonify(error=msg), code
 
     if not os.path.exists(path):
         return jsonify(error="لم يُعثر على الملف بعد التحميل."), 500
