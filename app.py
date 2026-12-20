@@ -67,12 +67,11 @@ UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.
 TIKWM = "https://www.tikwm.com"
 BAD_URL = "الرابط لازم يكون من تيك توك أو انستقرام أو إكس أو سناب شات."
 NOT_FOUND = "ما قدرنا نوصل للمقطع. قد يكون خاصاً أو محذوفاً، أو الرابط غير صالح."
-SLIDESHOW = "هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط."
-NO_VIDEO = "هذا المنشور صور وما فيه فيديو. الموقع يحمّل الفيديوهات بس."
+NO_MEDIA = "ما لقينا صور أو فيديو في هذا الرابط. تأكد أنه رابط منشور عام وليس رابط حساب."
 BLOCKED = {
-    "instagram": "انستقرام رفض الطلب. تأكد أن الحساب عام وأن المنشور فيه فيديو، وجرّب بعد دقائق.",
-    "x": "ما قدرنا نجيب المقطع من إكس. تأكد أن التغريدة فيها فيديو وأن الحساب عام.",
-    "snapchat": "ما قدرنا نجيب المقطع من سناب. تأكد أن المقطع عام (سبوتلايت أو قصة عامة) وجرّب مرة ثانية.",
+    "instagram": "انستقرام رفض الطلب. تأكد أن الحساب عام، وجرّب بعد دقائق.",
+    "x": "ما قدرنا نجيب المنشور من إكس. تأكد أن التغريدة فيها صور أو فيديو وأن الحساب عام.",
+    "snapchat": "ما قدرنا نجيب المنشور من سناب. تأكد أنه عام (سبوتلايت أو قصة عامة) وجرّب مرة ثانية.",
 }
 
 
@@ -136,9 +135,12 @@ def token_ok(tok):
 
 
 # ---------------------------------------------------------------- lookups
+# Every reader returns {"id", "title", "author", "thumbnail", "media": [{"type": "video"|"image", "url", "thumb"}]}.
+# A media item with an empty url is a video only the server can fetch (through /download with its index).
 
-class SlideshowError(Exception):
-    pass
+
+def media_item(kind, url, thumb=""):
+    return {"type": kind, "url": url or "", "thumb": thumb or (url if kind == "image" else "") or ""}
 
 
 def _abs(u):
@@ -147,26 +149,31 @@ def _abs(u):
     return u or ""
 
 
-def tikwm_info(url, hd):
+def _get(url, headers=None, limit=4_000_000, timeout=20):
+    h = {"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"}
+    h.update(headers or {})
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+        return r.geturl(), r.read(limit).decode("utf-8", "replace")
+
+
+def tikwm_info(url, hd, form=None):
     q = urllib.parse.urlencode({"url": url, "hd": 1})
-    req = urllib.request.Request(f"{TIKWM}/api/?{q}", headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        payload = json.load(r)
+    _, body = _get(f"{TIKWM}/api/?{q}")
+    payload = json.loads(body)
     d = payload.get("data")
     if payload.get("code") != 0 or not d:
         raise ValueError(payload.get("msg") or "tikwm: no data")
+    cover = _abs(d.get("cover") or d.get("origin_cover"))
     if d.get("images"):
-        raise SlideshowError()
-    video = _abs((d.get("hdplay") or d.get("play")) if hd else (d.get("play") or d.get("hdplay")))
-    if not video:
-        raise ValueError("tikwm: no video url")
-    return {
-        "id": str(d.get("id") or "video"),
-        "title": (d.get("title") or "")[:200],
-        "author": (d.get("author") or {}).get("unique_id", ""),
-        "thumbnail": _abs(d.get("cover") or d.get("origin_cover")),
-        "video": video,
-    }
+        media = [media_item("image", _abs(u)) for u in d["images"] if u]
+    else:
+        video = _abs((d.get("hdplay") or d.get("play")) if hd else (d.get("play") or d.get("hdplay")))
+        if not video:
+            raise ValueError("tikwm: no video url")
+        media = [media_item("video", video, cover)]
+    return {"id": str(d.get("id") or "post"), "title": (d.get("title") or "")[:200],
+            "author": (d.get("author") or {}).get("unique_id", ""), "thumbnail": cover or media[0]["thumb"],
+            "media": media}
 
 
 def ytdlp_format(hd):
@@ -178,82 +185,30 @@ def ytdlp_format(hd):
 
 
 def ytdlp_info(url, hd):
-    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "format": ytdlp_format(hd),
-            "http_headers": {"User-Agent": UA}}
+    opts = {"quiet": True, "no_warnings": True, "format": ytdlp_format(hd), "http_headers": {"User-Agent": UA}}
     with yt_dlp.YoutubeDL(opts) as ydl:
         meta = ydl.extract_info(url, download=False)
-    if meta.get("_type") == "playlist":
-        entries = [e for e in (meta.get("entries") or []) if e]
-        if not entries:
-            raise LookupError("no video")
-        meta = entries[0]
-    if not meta.get("url") and not meta.get("requested_formats"):
-        raise LookupError("no video")
-    video = meta.get("url") or ""
-    if not video.startswith("http") or ".m3u8" in video:
-        video = ""  # browser can't save a stream; /download handles it
-    return {
-        "id": str(meta.get("id") or "video"),
-        "title": (meta.get("description") or meta.get("title") or "")[:200],
-        "author": meta.get("uploader_id") or meta.get("uploader") or meta.get("creator") or "",
-        "thumbnail": meta.get("thumbnail") or "",
-        "video": video,
-    }
-
-
-# ---------------------------------------------------------------- instagram
-
-IG_CODE_RE = re.compile(r"instagram\.com/(?:[A-Za-z0-9_.]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", re.I)
-
-
-def _unescape_js(v):
-    while "\\\\" in v:
-        v = v.replace("\\\\", "\\")
-    v = v.replace("\\/", "/")
-    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), v)
-
-
-def _js_field(page, name):
-    m = re.search(r'\\*"' + name + r'\\*"\s*:\s*\\*"(https?:.*?)\\*"', page)
-    return _unescape_js(m.group(1)) if m else ""
-
-
-def instagram_embed_info(url):
-    """Read a post from Instagram's public embed page, which is blocked less often than the main site."""
-    m = IG_CODE_RE.search(url)
-    if not m:
-        raise LookupError("no shortcode")
-    code = m.group(1)
-    req = urllib.request.Request(f"https://www.instagram.com/p/{code}/embed/captioned/",
-                                 headers={"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        page = r.read(3_000_000).decode("utf-8", "replace")
-    video = _js_field(page, "video_url")
-    if not video:
-        vm = re.search(r'<video[^>]+src="([^"]+)"', page)
-        video = html.unescape(vm.group(1)) if vm else ""
-    if not video:
-        says_photo = re.search(r'\\*"is_video\\*"\s*:\s*false', page)
-        says_video = re.search(r'\\*"is_video\\*"\s*:\s*true', page) or "GraphVideo" in page or "XDTGraphVideo" in page
-        if says_photo and not says_video:
-            raise LookupError("photo post")
-        raise ValueError("instagram embed: no video found")
-    um = re.search(r'\\*"username\\*"\s*:\s*\\*"([A-Za-z0-9_.]+)', page)
-    return {"id": code, "title": "", "author": um.group(1) if um else "",
-            "thumbnail": _js_field(page, "display_url"), "video": video}
+    entries = [e for e in (meta.get("entries") or []) if e] if meta.get("_type") == "playlist" else [meta]
+    media = []
+    for e in entries[:20]:
+        v = e.get("url") or ""
+        if not v.startswith("http") or ".m3u8" in v:
+            v = ""  # browser can't save a stream; /download handles it
+        media.append(media_item("video", v, e.get("thumbnail") or ""))
+    if not media:
+        raise LookupError("no media")
+    first = entries[0]
+    return {"id": str(meta.get("id") or first.get("id") or "post"),
+            "title": (first.get("description") or first.get("title") or "")[:200],
+            "author": first.get("uploader_id") or first.get("uploader") or first.get("creator") or "",
+            "thumbnail": first.get("thumbnail") or "", "media": media}
 
 
 def ytdlp_error(platform, e):
     msg = str(e).lower()
     if "no video" in msg or "there is no video" in msg or "no media" in msg:
-        return NO_VIDEO, 404
+        return NO_MEDIA, 404
     return BLOCKED.get(platform, NOT_FOUND), 502
-
-
-# ---------------------------------------------------------------- snapchat
-
-NEXT_DATA_RE = re.compile(r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
-OG_VIDEO_RE = re.compile(r'<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"', re.I)
 
 
 def _walk(o):
@@ -270,62 +225,200 @@ def _first_str(d, *paths):
     for path in paths:
         cur = d
         for k in path:
-            cur = cur.get(k) if isinstance(cur, dict) else None
+            if isinstance(cur, dict):
+                cur = cur.get(k)
+            elif isinstance(cur, list) and isinstance(k, int) and len(cur) > k:
+                cur = cur[k]
+            else:
+                cur = None
         if isinstance(cur, str) and cur:
             return cur
     return ""
 
 
-def snapchat_info(url):
-    """Follow Snapchat share links (snapchat.com/t/...) and read the video from the page data.
-    Covers Spotlight, public stories and profile highlight links."""
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        final = r.geturl()
-        page = r.read(4_000_000).decode("utf-8", "replace")
-    path_parts = [p for p in urllib.parse.urlparse(final).path.split("/") if p]
-    want = path_parts[-1] if path_parts else ""
+# ---------------------------------------------------------------- instagram
 
-    candidates = []  # (score, video, thumb, title, author, id)
+IG_CODE_RE = re.compile(r"instagram\.com/(?:[A-Za-z0-9_.]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", re.I)
+CTX_RE = re.compile(r'"contextJSON"\s*:\s*("(?:[^"\\]|\\.)*")')
+EMBED_IMG_RE = re.compile(r'<img[^>]+class="EmbeddedMediaImage"[^>]+src="([^"]+)"|<img[^>]+src="([^"]+)"[^>]+class="EmbeddedMediaImage"')
+
+
+def _unescape_js(v):
+    while "\\\\" in v:
+        v = v.replace("\\\\", "\\")
+    v = v.replace("\\/", "/")
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), v)
+
+
+def _js_field(page, name):
+    m = re.search(r'\\*"' + name + r'\\*"\s*:\s*\\*"(https?:.*?)\\*"', page)
+    return _unescape_js(m.group(1)) if m else ""
+
+
+def _ig_node(node):
+    if node.get("is_video"):
+        if not node.get("video_url"):
+            raise ValueError("instagram embed hides the video link")
+        return media_item("video", node["video_url"], node.get("display_url", ""))
+    return media_item("image", node.get("display_url") or "")
+
+
+def instagram_embed_info(url, hd=False, form=None):
+    """Read a post (photo, video or a post with several) from Instagram's public embed page,
+    which is blocked less often than the main site."""
+    m = IG_CODE_RE.search(url)
+    if not m:
+        raise LookupError("no shortcode")
+    code = m.group(1)
+    _, page = _get(f"https://www.instagram.com/p/{code}/embed/captioned/", limit=3_000_000)
+
+    sm = None
+    cm = CTX_RE.search(page)
+    if cm:
+        try:
+            ctx = json.loads(json.loads(cm.group(1)))
+            sm = next((d for d in _walk(ctx) if d.get("shortcode") and ("display_url" in d or "video_url" in d)), None)
+        except ValueError:
+            sm = None
+    if sm:
+        edges = ((sm.get("edge_sidecar_to_children") or {}).get("edges") or [])
+        nodes = [e.get("node") or {} for e in edges] or [sm]
+        media = [_ig_node(n) for n in nodes]
+        media = [x for x in media if x["url"]]
+        if not media:
+            raise LookupError("no media")
+        return {"id": code, "author": _first_str(sm, ("owner", "username")),
+                "title": _first_str(sm, ("edge_media_to_caption", "edges", 0, "node", "text"))[:200],
+                "thumbnail": media[0]["thumb"], "media": media}
+
+    # Older page shape without contextJSON.
+    video = _js_field(page, "video_url")
+    if not video:
+        vm = re.search(r'<video[^>]+src="([^"]+)"', page)
+        video = html.unescape(vm.group(1)) if vm else ""
+    um = re.search(r'\\*"username\\*"\s*:\s*\\*"([A-Za-z0-9_.]+)', page)
+    author = um.group(1) if um else ""
+    if video:
+        return {"id": code, "title": "", "author": author, "thumbnail": _js_field(page, "display_url"),
+                "media": [media_item("video", video, _js_field(page, "display_url"))]}
+    says_video = (re.search(r'\\*"is_video\\*"\s*:\s*true', page) or "GraphVideo" in page
+                  or 'class="Play' in page or "VideoPlayButton" in page)
+    if says_video:
+        raise ValueError("instagram embed hides the video link")
+    im = EMBED_IMG_RE.search(page)
+    img = html.unescape(im.group(1) or im.group(2)) if im else _js_field(page, "display_url")
+    if not img:
+        raise ValueError("instagram embed: nothing found")
+    return {"id": code, "title": "", "author": author, "thumbnail": img, "media": [media_item("image", img)]}
+
+
+# ---------------------------------------------------------------- x (twitter)
+
+X_ID_RE = re.compile(r"/status(?:es)?/(\d+)")
+
+
+def x_info(url, hd=False, form=None):
+    """Photos and videos of a public post from X's embed service (no sign-in needed)."""
+    m = X_ID_RE.search(url)
+    if not m:
+        raise LookupError("no status id")
+    tid = m.group(1)
+    token = re.sub(r"[^a-z0-9]", "", ((form or {}).get("xt") or "a").lower())[:40] or "a"
+    _, body = _get(f"https://cdn.syndication.twimg.com/tweet-result?id={tid}&token={token}&lang=ar")
+    t = json.loads(body)
+    if t.get("__typename") == "TweetTombstone" or not t.get("id_str"):
+        raise ValueError("x: unavailable")
+    details = t.get("mediaDetails") or []
+    media = []
+    for d in details:
+        if d.get("type") == "photo":
+            u = d.get("media_url_https") or ""
+            if u and "?" not in u:
+                media.append(media_item("image", u + "?name=orig", u + "?name=small"))
+            elif u:
+                media.append(media_item("image", u))
+        elif d.get("type") in ("video", "animated_gif"):
+            vs = [v for v in (d.get("video_info") or {}).get("variants", []) if v.get("content_type") == "video/mp4"]
+            vs.sort(key=lambda v: v.get("bitrate") or 0)
+            if not hd:
+                vs = [v for v in vs if (v.get("bitrate") or 0) <= 2_200_000] or vs[:1]
+            if vs:
+                media.append(media_item("video", vs[-1]["url"], d.get("media_url_https", "")))
+    media = [x for x in media if x["url"]]
+    if not media:
+        raise LookupError("no media")
+    return {"id": tid, "title": (t.get("text") or "")[:200], "author": (t.get("user") or {}).get("screen_name", ""),
+            "thumbnail": media[0]["thumb"], "media": media}
+
+
+# ---------------------------------------------------------------- snapchat
+
+NEXT_DATA_RE = re.compile(r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+OG_VIDEO_RE = re.compile(r'<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"', re.I)
+OG_IMAGE_RE = re.compile(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', re.I)
+
+
+def snapchat_info(url, hd=False, form=None):
+    """Follow Snapchat share links (snapchat.com/t/...) and read the media from the page data.
+    Covers Spotlight, public stories (photos and videos) and profile links."""
+    final, page = _get(url)
+    parts = [p for p in urllib.parse.urlparse(final).path.split("/") if p]
+    want = parts[-1] if parts else ""
+    spot, snaps, author = [], [], ""
     m = NEXT_DATA_RE.search(page)
     if m:
         data = json.loads(m.group(1))
         for d in _walk(data):
             md = d.get("metadata") if isinstance(d.get("metadata"), dict) else None
-            if md and isinstance(md.get("videoMetadata"), dict) and md["videoMetadata"].get("contentUrl"):
-                vm, sid = md["videoMetadata"], _first_str(d, ("story", "storyId", "value"))
-                candidates.append((3 if want and want == sid else 1, vm["contentUrl"], vm.get("thumbnailUrl", ""),
-                                   md.get("description") or vm.get("description") or vm.get("name") or "",
-                                   _first_str(vm, ("creator", "personCreator", "username")), sid or want))
-                continue
-            vm = d.get("videoMetadata") if isinstance(d.get("videoMetadata"), dict) else None
-            if vm and vm.get("contentUrl"):
+            vm = (md or {}).get("videoMetadata") if md else d.get("videoMetadata")
+            if isinstance(vm, dict) and vm.get("contentUrl"):
                 sid = _first_str(d, ("story", "storyId", "value"), ("id",))
-                candidates.append((2 if want and want == sid else 1, vm["contentUrl"], vm.get("thumbnailUrl", ""),
-                                   vm.get("description") or vm.get("name") or "",
-                                   _first_str(vm, ("creator", "personCreator", "username")), sid or want))
-            snap_urls = d.get("snapUrls") if isinstance(d.get("snapUrls"), dict) else None
-            if snap_urls and snap_urls.get("mediaUrl") and d.get("snapMediaType", 1) in (1, "SNAP_MEDIA_TYPE_VIDEO"):
-                sid = _first_str(d, ("snapId", "value"))
-                candidates.append((2 if want and want == sid else 1, snap_urls["mediaUrl"],
-                                   _first_str(snap_urls, ("mediaPreviewUrl", "value")), "", "", sid or want))
+                spot.append((sid, media_item("video", vm["contentUrl"], vm.get("thumbnailUrl", "")),
+                             (md or {}).get("description") or vm.get("description") or vm.get("name") or "",
+                             _first_str(vm, ("creator", "personCreator", "username"))))
+            su = d.get("snapUrls") if isinstance(d.get("snapUrls"), dict) else None
+            if su and su.get("mediaUrl"):
+                kind = "image" if d.get("snapMediaType") in (0, "SNAP_MEDIA_TYPE_IMAGE") else "video"
+                snaps.append((_first_str(d, ("snapId", "value")),
+                              media_item(kind, su["mediaUrl"], _first_str(su, ("mediaPreviewUrl", "value")))))
         author = _first_str(data, ("props", "pageProps", "userProfile", "publicProfileInfo", "username"),
                             ("props", "pageProps", "userProfile", "userInfo", "username"))
+    # de-duplicate (the same item can be reached twice while walking)
+    seen, uniq = set(), []
+    for s in spot:
+        if s[1]["url"] not in seen:
+            seen.add(s[1]["url"]); uniq.append(s)
+    spot = uniq
+    seen, uniq = set(), []
+    for s in snaps:
+        if s[1]["url"] not in seen:
+            seen.add(s[1]["url"]); uniq.append(s)
+    snaps = uniq
+
+    title, who = "", ""
+    exact_spot = [s for s in spot if want and s[0] == want]
+    exact_snap = [s for s in snaps if want and s[0] == want]
+    if exact_spot:
+        _, item, title, who = exact_spot[0]; media = [item]
+    elif exact_snap:
+        media = [exact_snap[0][1]]
+    elif snaps:
+        media = [s[1] for s in snaps][:30]
+    elif spot:
+        _, item, title, who = spot[0]; media = [item]
     else:
-        author = ""
-    if not candidates:
         og = OG_VIDEO_RE.search(page)
+        oi = OG_IMAGE_RE.search(page)
         if og:
-            candidates.append((0, html.unescape(og.group(1)), "", "", "", want))
-    if not candidates:
-        raise LookupError("no snapchat video")
-    candidates.sort(key=lambda c: -c[0])
-    _, video, thumb, title, who, vid = candidates[0]
-    return {"id": re.sub(r"[^A-Za-z0-9_-]", "", vid)[:60] or "video", "title": title[:200],
-            "author": who or author, "thumbnail": thumb or "", "video": video}
+            media = [media_item("video", html.unescape(og.group(1)), html.unescape(oi.group(1)) if oi else "")]
+        else:
+            raise LookupError("no snapchat media")
+    return {"id": re.sub(r"[^A-Za-z0-9_-]", "", want)[:60] or "post", "title": (title or "")[:200],
+            "author": who or author, "thumbnail": media[0]["thumb"], "media": media}
 
 
-PAGE_READERS = {"snapchat": snapchat_info, "instagram": instagram_embed_info}
+READERS = {"tiktok": tikwm_info, "instagram": instagram_embed_info, "x": x_info, "snapchat": snapchat_info}
+
 
 # ---------------------------------------------------------------- pages
 
@@ -402,25 +495,17 @@ def info():
         return jsonify(error=BAD_URL), 400
     hd = current_sub() is not None
     meta = None
-    if platform == "tiktok":
-        try:
-            meta = tikwm_info(url, hd)
-        except SlideshowError:
-            return jsonify(error=SLIDESHOW), 400
-        except Exception:
-            app.logger.exception("tikwm info failed, trying yt-dlp")
-    if platform in PAGE_READERS:
-        try:
-            meta = PAGE_READERS[platform](url)
-        except LookupError:
-            return jsonify(error=NO_VIDEO), 404
-        except Exception as e:
-            app.logger.warning("%s page read failed, trying yt-dlp: %s", platform, e)
+    try:
+        meta = READERS[platform](url, hd, request.form)
+    except LookupError:
+        return jsonify(error=NO_MEDIA), 404
+    except Exception as e:
+        app.logger.warning("%s reader failed, trying yt-dlp: %s", platform, e)
     if meta is None:
         try:
             meta = ytdlp_info(url, hd)
         except LookupError:
-            return jsonify(error=NO_VIDEO), 404
+            return jsonify(error=NO_MEDIA), 404
         except Exception as e:
             app.logger.warning("yt-dlp info failed (%s): %s", platform, e)
             msg, code = ytdlp_error(platform, e)
@@ -447,73 +532,49 @@ def _host_allowed(host):
 
 @app.get("/proxy")
 def proxy():
-    """Relay a video file the browser found but couldn't save itself (known video CDNs only)."""
+    """Relay a photo or video the browser found but couldn't save itself (known media CDNs only)."""
     if not token_ok(request.args.get("t")):
         return jsonify(error="انتهت صلاحية الطلب، اضغط حفظ مرة ثانية."), 403
     target = request.args.get("u", "")
     parts = urllib.parse.urlparse(target)
     if parts.scheme != "https" or not _host_allowed(parts.hostname):
         return jsonify(error=BAD_URL), 400
-    referer = TIKWM + "/" if "tik" in (parts.hostname or "") else None
     headers = {"User-Agent": UA}
-    if referer:
-        headers["Referer"] = referer
+    if "tik" in (parts.hostname or ""):
+        headers["Referer"] = TIKWM + "/"
     try:
         upstream = urllib.request.urlopen(urllib.request.Request(target, headers=headers), timeout=60)
     except Exception:
         app.logger.exception("proxy fetch failed")
-        return jsonify(error="تعذّر تحميل المقطع."), 502
+        return jsonify(error="تعذّر تحميل الملف."), 502
+    ctype = (upstream.headers.get("Content-Type") or "").split(";")[0].strip()
+    if not (ctype.startswith("video/") or ctype.startswith("image/")):
+        ctype = "video/mp4"
     out = {}
     length = upstream.headers.get("Content-Length")
     if length:
         out["Content-Length"] = length
-    return Response(_stream(upstream), mimetype="video/mp4", headers=out)
+    return Response(_stream(upstream), mimetype=ctype, headers=out)
 
 
 @app.post("/download")
 def download():
+    """Last resort for a video: let yt-dlp fetch it on the server. `i` picks the item in a post with several."""
     if not token_ok(request.form.get("t")):
         return jsonify(error="انتهت صلاحية الطلب، اضغط حفظ مرة ثانية."), 403
     url, platform = _url_from_form()
     if not url:
         return jsonify(error=BAD_URL), 400
     hd = current_sub() is not None
-
-    if platform == "tiktok":
-        try:
-            meta = tikwm_info(url, hd)
-            req = urllib.request.Request(meta["video"], headers={"User-Agent": UA, "Referer": TIKWM + "/"})
-            upstream = urllib.request.urlopen(req, timeout=60)
-            headers = {"Content-Disposition": f'attachment; filename="hammilha_tiktok_{meta["id"]}.mp4"'}
-            length = upstream.headers.get("Content-Length")
-            if length:
-                headers["Content-Length"] = length
-            return Response(_stream(upstream), mimetype="video/mp4", headers=headers)
-        except SlideshowError:
-            return jsonify(error=SLIDESHOW), 400
-        except Exception:
-            app.logger.exception("tikwm download failed, trying yt-dlp")
-
-    if platform in PAGE_READERS:
-        try:
-            meta = PAGE_READERS[platform](url)
-            upstream = urllib.request.urlopen(urllib.request.Request(meta["video"], headers={"User-Agent": UA}), timeout=60)
-            headers = {"Content-Disposition": f'attachment; filename="hammilha_{platform}_{meta["id"]}.mp4"'}
-            length = upstream.headers.get("Content-Length")
-            if length:
-                headers["Content-Length"] = length
-            return Response(_stream(upstream), mimetype="video/mp4", headers=headers)
-        except LookupError:
-            return jsonify(error=NO_VIDEO), 404
-        except Exception as e:
-            app.logger.warning("%s page download failed, trying yt-dlp: %s", platform, e)
-
+    try:
+        idx = max(0, min(int(request.form.get("i", "0")), 50))
+    except ValueError:
+        idx = 0
     file_id = uuid.uuid4().hex
     opts = {
         "outtmpl": os.path.join(DOWNLOAD_DIR, file_id + ".%(ext)s"),
         "format": ytdlp_format(hd),
-        "noplaylist": True,
-        "playlist_items": "1",
+        "playlist_items": str(idx + 1),
         "quiet": True,
         "no_warnings": True,
         "max_filesize": 300 * 1024 * 1024,

@@ -105,8 +105,8 @@ INDEX = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>حمّلها — حمّل من تيك توك وانستقرام وإكس وسناب</title>
-<meta name="description" content="حمّل مقاطع تيك توك وانستقرام وإكس وسناب شات بصيغة MP4 من جوالك، بدون إعلانات.">
+<title>حمّلها — حمّل الصور والفيديو من تيك توك وانستقرام وإكس وسناب</title>
+<meta name="description" content="حمّل الصور والفيديو من تيك توك وانستقرام وإكس وسناب شات من جوالك، بدون إعلانات.">
 <meta name="theme-color" content="#F1F3F6">
 __FONTS__
 <style>
@@ -147,9 +147,20 @@ __BASE_CSS__
   .meter i.off { background:rgba(255,255,255,.16); }
   .alert { width:100%; display:flex; align-items:center; gap:10px; background:#FFE9E4; color:#9E2410;
            border-radius:16px; padding:14px 16px; font-size:15px; font-weight:600; text-align:right; }
-  .result { width:100%; display:flex; flex-wrap:wrap; gap:20px; background:var(--card); color:var(--ink);
+  .result { width:100%; display:flex; flex-direction:column; gap:16px; background:var(--card); color:var(--ink);
             border-radius:28px; padding:16px; text-align:right; box-shadow:0 28px 60px -18px rgba(0,0,0,.55); }
-  .thumb { flex:0 0 128px; aspect-ratio:9/16; height:auto; max-width:100%; border-radius:18px; background:var(--indigo-2); object-fit:cover; }
+  .result-head { display:flex; flex-wrap:wrap; gap:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:8px; }
+  .tile { position:relative; aspect-ratio:1; border:0; padding:0; border-radius:14px; overflow:hidden; cursor:pointer;
+          background:var(--indigo-2) center/cover no-repeat; }
+  .tile img { width:100%; height:100%; object-fit:cover; display:block; }
+  .tile .k { position:absolute; top:6px; inset-inline-end:6px; background:rgba(27,22,64,.82); color:#fff; font-size:11px; font-weight:700;
+             border-radius:7px; padding:2px 7px; }
+  .tile .s { position:absolute; bottom:6px; inset-inline-start:6px; width:30px; height:30px; border-radius:10px; background:var(--accent);
+             display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.3); }
+  .tile.done .s { background:var(--ok); }
+  .tile:disabled { cursor:wait; opacity:.75; }
+  .thumb { flex:0 0 128px; width:128px; aspect-ratio:9/16; height:auto; max-width:100%; border-radius:18px; background:var(--indigo-2); object-fit:cover; }
   .result-body { flex:999 1 220px; min-width:0; display:flex; flex-direction:column; gap:12px; justify-content:center; }
   .badges { display:flex; gap:8px; flex-wrap:wrap; }
   .ready, .qual { font-size:13px; font-weight:700; border-radius:9px; padding:4px 10px; }
@@ -200,8 +211,8 @@ __HEADER__
 
 <div class="band">
   <section class="hero">
-    <h1>حمّل أي مقطع <span>بضغطة وحدة</span></h1>
-    <p class="lead">انسخ رابط المقطع من تيك توك أو انستقرام أو إكس أو سناب، الصقه هنا، ويوصلك ملف MP4 جاهز تحفظه في جوالك.</p>
+    <h1>حمّل الصور والمقاطع <span>بضغطة وحدة</span></h1>
+    <p class="lead">انسخ رابط المنشور من تيك توك أو انستقرام أو إكس أو سناب، الصقه هنا، وتحفظ الصور والفيديو في جوالك.</p>
 
     <div class="chips" id="chips">
       <span class="chip" data-p="tiktok" style="--c:#FE2C55"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5"/></svg>تيك توك</span>
@@ -211,7 +222,7 @@ __HEADER__
     </div>
 
     <form id="form" novalidate>
-      <label for="url" class="sr">رابط المقطع</label>
+      <label for="url" class="sr">رابط المنشور</label>
       <div class="field">
         <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="الصق الرابط هنا… https://">
         <div class="actions">
@@ -241,20 +252,23 @@ __HEADER__
     </div>
 
     <div class="result" id="result" hidden>
-      <img class="thumb" id="thumb" alt="" referrerpolicy="no-referrer" hidden>
-      <div class="result-body">
-        <div class="badges"><span class="ready">جاهز للتحميل</span><span class="qual" id="qual"></span></div>
-        <div class="title" id="rTitle"></div>
-        <div class="author" id="rAuthor"></div>
-        <div class="row">
-          <button type="button" class="btn btn-dark" id="save">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
-            <span id="saveLabel">حفظ الفيديو MP4</span>
-          </button>
-          <button type="button" class="btn btn-line" id="again">مقطع آخر</button>
-          <a class="btn btn-line" id="openLink" target="_blank" rel="noopener" hidden>افتح الفيديو</a>
+      <div class="result-head">
+        <img class="thumb" id="thumb" alt="" referrerpolicy="no-referrer" hidden>
+        <div class="result-body">
+          <div class="badges"><span class="ready">جاهز للتحميل</span><span class="qual" id="kind"></span><span class="qual" id="qual"></span></div>
+          <div class="title" id="rTitle"></div>
+          <div class="author" id="rAuthor"></div>
+          <div class="row">
+            <button type="button" class="btn btn-dark" id="save">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+              <span id="saveLabel">حفظ</span>
+            </button>
+            <button type="button" class="btn btn-line" id="again">رابط ثاني</button>
+            <a class="btn btn-line" id="openLink" target="_blank" rel="noopener" hidden>افتح الملف</a>
+          </div>
         </div>
       </div>
+      <div class="grid" id="grid" hidden></div>
     </div>
   </section>
 </div>
@@ -266,7 +280,7 @@ __HEADER__
     <div class="steps">
       <div class="step"><b>١</b><div><strong>انسخ الرابط</strong><p>في التطبيق اضغط «مشاركة» ثم «نسخ الرابط».</p></div></div>
       <div class="step"><b>٢</b><div><strong>الصقه هنا</strong><p>الصق الرابط في الخانة واضغط «تحميل». الموقع يعرف المنصة لحاله.</p></div></div>
-      <div class="step"><b>٣</b><div><strong>احفظ المقطع</strong><p>اضغط «حفظ الفيديو» وينحفظ في جوالك بصيغة MP4.</p></div></div>
+      <div class="step"><b>٣</b><div><strong>احفظ المقطع</strong><p>اضغط «حفظ» وتنحفظ الصور والفيديو في جوالك. ولو المنشور فيه أكثر من وحدة، تختار اللي تبي أو تحفظها كلها.</p></div></div>
     </div>
   </section>
 
@@ -276,20 +290,20 @@ __HEADER__
     <div class="plans">__PLANS__</div>
     <table class="compare">
       <tr><th></th><th>مجاني</th><th>مشترك</th></tr>
-      <tr><td>عدد التحميلات</td><td>__FREE__ باليوم</td><td class="yes">بلا حد</td></tr>
+      <tr><td>عدد التحميلات</td><td>__FREE__ منشورات باليوم</td><td class="yes">بلا حد</td></tr>
       <tr><td>الجودة</td><td>عادية</td><td class="yes">أعلى جودة متاحة</td></tr>
-      <tr><td>تيك توك وانستقرام وإكس وسناب</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+      <tr><td>صور وفيديو من المنصات الأربع</td><td class="yes">✓</td><td class="yes">✓</td></tr>
       <tr><td>إعلانات</td><td>بدون</td><td class="yes">بدون</td></tr>
     </table>
   </section>
 
   <section class="faq" id="faq">
     <h2>أسئلة شائعة</h2>
-    <details><summary>من وين أقدر أحمّل؟</summary><p>من تيك توك، وريلز ومنشورات انستقرام العامة، ومقاطع إكس (تويتر)، وسبوتلايت وقصص سناب شات العامة.</p></details>
+    <details><summary>من وين أقدر أحمّل؟</summary><p>الصور والفيديو من تيك توك (ومنها منشورات الصور)، ومنشورات وريلز انستقرام العامة، وتغريدات إكس، وسبوتلايت وقصص سناب شات العامة.</p></details>
     <details><summary>كيف يشتغل الاشتراك؟</summary><p>تختار الباقة وتدفع بمدى أو أبل باي أو البطاقة. بعد الدفع يتفعّل اشتراكك في جوالك على طول ويوصلك كود اشتراك. احتفظ بالكود عشان تفعّل اشتراكك في جهاز ثاني. الاشتراك ما يتجدد تلقائياً.</p></details>
     <details><summary>غيّرت جوالي أو مسحت بيانات المتصفح</summary><p>ادخل صفحة <a href="/restore">استرجاع اشتراك</a> واكتب الكود اللي وصلك بعد الدفع.</p></details>
-    <details><summary>وين ينحفظ المقطع في الآيفون؟</summary><p>يطلع لك زر المشاركة، اختر «حفظ الفيديو». أو تلقاه في تطبيق «الملفات» داخل مجلد التنزيلات.</p></details>
-    <details><summary>ليش ما تحمّل بعض المقاطع؟</summary><p>المقاطع الخاصة أو المحذوفة، والحسابات الخاصة، ما يمكن تحميلها. وأحياناً المنصة توقف التحميل مؤقتاً، جرّب بعد شوي.</p></details>
+    <details><summary>وين تنحفظ الصور والمقاطع في الآيفون؟</summary><p>يطلع لك زر المشاركة، اختر «حفظ الصور» أو «حفظ الفيديو» وتروح للألبوم. أو تلقاها في تطبيق «الملفات» داخل مجلد التنزيلات.</p></details>
+    <details><summary>ليش ما يتحمّل بعض المنشورات؟</summary><p>المنشورات الخاصة أو المحذوفة، والحسابات الخاصة، ما يمكن تحميلها. وأحياناً المنصة توقف التحميل مؤقتاً، جرّب بعد شوي.</p></details>
   </section>
 </main>
 __FOOTER__
@@ -353,23 +367,75 @@ const TIKWM = 'https://www.tikwm.com';
 const absUrl = (u) => (u && u.startsWith('/')) ? TIKWM + u : (u || '');
 const postForm = (path, obj) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(obj) });
 
-// TikTok: look the video up from the visitor's own connection first (cloud servers get blocked).
+// TikTok: look the post up from the visitor's own connection first (cloud servers get blocked).
 async function tiktokInBrowser(url) {
   const res = await postForm(TIKWM + '/api/', { url, hd: '1' });
   const j = await res.json();
   if (j.code !== 0 || !j.data) throw new Error(j.msg || 'no data');
-  const d = j.data;
-  if (d.images && d.images.length) { const e = new Error('هذا المنشور صور وليس فيديو، والموقع يحمّل الفيديوهات فقط.'); e.final = true; throw e; }
-  const video = absUrl(me.subscribed ? (d.hdplay || d.play) : (d.play || d.hdplay));
-  return { title: d.title || '', author: (d.author || {}).unique_id || '', thumbnail: absUrl(d.cover || d.origin_cover),
-           video, id: String(d.id || 'video'), hd: !!(me.subscribed && d.hdplay) };
+  const d = j.data, cover = absUrl(d.cover || d.origin_cover);
+  let media;
+  if (d.images && d.images.length) media = d.images.map(u => ({ type: 'image', url: absUrl(u), thumb: absUrl(u) }));
+  else media = [{ type: 'video', url: absUrl(me.subscribed ? (d.hdplay || d.play) : (d.play || d.hdplay)), thumb: cover }];
+  return { title: d.title || '', author: (d.author || {}).unique_id || '', thumbnail: cover || media[0].thumb, id: String(d.id || 'post'), media };
 }
 
-async function lookupOnServer(url) {
-  const res = await postForm('/info', { url });
+// X's embed service wants a small token made from the post id.
+function xToken(url) {
+  const m = url.match(/\/status(?:es)?\/(\d+)/);
+  return m ? ((Number(m[1]) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '') : '';
+}
+
+async function lookupOnServer(url, platform) {
+  const body = { url };
+  if (platform === 'x') body.xt = xToken(url);
+  const res = await postForm('/info', body);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'حدث خطأ، حاول مرة أخرى.');
   return data;
+}
+
+const SAVE_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>';
+const DONE_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
+
+function kindText(media) {
+  const v = media.filter(m => m.type === 'video').length, i = media.length - v;
+  if (media.length === 1) return v ? 'فيديو' : 'صورة';
+  const parts = [];
+  if (i) parts.push(i === 1 ? 'صورة' : (i === 2 ? 'صورتين' : i + ' صور'));
+  if (v) parts.push(v === 1 ? 'فيديو' : (v === 2 ? 'فيديوين' : v + ' فيديو'));
+  return parts.join(' و');
+}
+function saveText() {
+  const m = current.media;
+  if (m.length > 1) return 'حفظ الكل (' + m.length + ')';
+  return m[0].type === 'video' ? 'حفظ الفيديو' : 'حفظ الصورة';
+}
+
+function renderResult(data, p, url) {
+  current = { url, platform: p, id: data.id || 'post', media: data.media || [], token: null, tokenAt: 0 };
+  $('rTitle').textContent = data.title || (current.media.length > 1 ? 'منشور من ' : 'من ') + p.name;
+  $('rAuthor').textContent = data.author ? '@' + data.author : '';
+  $('kind').textContent = kindText(current.media);
+  const hasVideo = current.media.some(m => m.type === 'video');
+  $('qual').hidden = !hasVideo;
+  $('qual').textContent = me.subscribed ? 'أعلى جودة' : 'جودة عادية';
+  const t = $('thumb'), thumb = data.thumbnail || (current.media[0] || {}).thumb;
+  if (thumb && current.media.length < 2) { t.src = thumb; t.hidden = false; } else { t.hidden = true; }
+  $('saveLabel').textContent = saveText();
+  const grid = $('grid');
+  grid.innerHTML = '';
+  grid.hidden = current.media.length < 2;
+  current.media.forEach((m, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'tile';
+    b.setAttribute('aria-label', (m.type === 'video' ? 'حفظ الفيديو ' : 'حفظ الصورة ') + (i + 1));
+    if (m.thumb) { const im = document.createElement('img'); im.src = m.thumb; im.alt = ''; im.referrerPolicy = 'no-referrer'; im.loading = 'lazy'; b.append(im); }
+    if (m.type === 'video') { const k = document.createElement('span'); k.className = 'k'; k.textContent = 'فيديو'; b.append(k); }
+    const sv = document.createElement('span'); sv.className = 's'; sv.innerHTML = SAVE_ICON; b.append(sv);
+    b.onclick = () => saveItems([i], b);
+    grid.append(b);
+  });
+  result.hidden = false;
 }
 
 form.onsubmit = async (e) => {
@@ -377,7 +443,7 @@ form.onsubmit = async (e) => {
   clearError();
   $('openLink').hidden = true;
   const url = urlIn.value.trim();
-  if (!url) return showError('الصق رابط المقطع أولاً.');
+  if (!url) return showError('الصق رابط المنشور أولاً.');
   const p = detect(url);
   if (!p) return showError('الرابط لازم يكون من تيك توك أو انستقرام أو إكس أو سناب شات. انسخه من زر «مشاركة» في التطبيق.');
   busy(true);
@@ -385,17 +451,12 @@ form.onsubmit = async (e) => {
     let data;
     if (p.id === 'tiktok') {
       try { data = await tiktokInBrowser(url); }
-      catch (err) { if (err.final) throw err; data = await lookupOnServer(url); }
+      catch (err) { data = await lookupOnServer(url, p.id); }
     } else {
-      data = await lookupOnServer(url);
+      data = await lookupOnServer(url, p.id);
     }
-    current = { url, platform: p, video: data.video || '', id: data.id || 'video' };
-    $('rTitle').textContent = data.title || ('مقطع من ' + p.name);
-    $('rAuthor').textContent = data.author ? '@' + data.author : '';
-    $('qual').textContent = me.subscribed ? 'أعلى جودة' : 'جودة عادية';
-    const t = $('thumb');
-    if (data.thumbnail) { t.src = data.thumbnail; t.hidden = false; } else { t.hidden = true; }
-    result.hidden = false;
+    if (!data.media || !data.media.length) throw new Error('ما لقينا صور أو فيديو في هذا الرابط.');
+    renderResult(data, p, url);
   } catch (err) {
     showError(err.message);
   } finally {
@@ -403,21 +464,25 @@ form.onsubmit = async (e) => {
   }
 };
 
+// One claim covers every file in the post for 14 minutes.
 async function claim() {
+  if (current.token && Date.now() - current.tokenAt < 14 * 60 * 1000) return current.token;
   const r = await postForm('/claim', {});
   const j = await r.json().catch(() => ({}));
   if (r.status === 402) { const e = new Error('limit'); e.limit = true; throw e; }
   if (!r.ok) throw new Error(j.error || 'حدث خطأ، حاول مرة أخرى.');
   if (typeof j.free_left === 'number') { me.free_left = j.free_left; renderMe(); }
+  current.token = j.token; current.tokenAt = Date.now();
   return j.token;
 }
 
-async function fetchVideoBlob(token) {
-  if (current.video) {
-    try { const r = await fetch(current.video); if (r.ok) return await r.blob(); } catch (_) {}
-    try { const r = await fetch('/proxy?t=' + encodeURIComponent(token) + '&u=' + encodeURIComponent(current.video)); if (r.ok) return await r.blob(); } catch (_) {}
+async function fetchBlob(item, i, token) {
+  if (item.url) {
+    try { const r = await fetch(item.url); if (r.ok) return await r.blob(); } catch (_) {}
+    try { const r = await fetch('/proxy?t=' + encodeURIComponent(token) + '&u=' + encodeURIComponent(item.url)); if (r.ok) return await r.blob(); } catch (_) {}
+    if (item.type === 'image') throw new Error('ما قدرنا نحمّل الصورة.');
   }
-  const r = await postForm('/download', { url: current.url, t: token });
+  const r = await postForm('/download', { url: current.url, t: token, i: String(i) });
   if (!r.ok) {
     let msg = 'تعذّر التحميل، حاول مرة أخرى.';
     try { msg = (await r.json()).error || msg; } catch (_) {}
@@ -426,45 +491,71 @@ async function fetchVideoBlob(token) {
   return await r.blob();
 }
 
-$('save').onclick = async () => {
+const EXT = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/gif': 'gif' };
+function toFile(blob, item, i) {
+  let type = blob.type || (item.type === 'video' ? 'video/mp4' : 'image/jpeg');
+  if (item.type === 'video' && !type.startsWith('video/')) type = 'video/mp4';
+  if (item.type === 'image' && !type.startsWith('image/')) type = 'image/jpeg';
+  const ext = type.startsWith('video/') ? 'mp4' : (EXT[type] || 'jpg');
+  const n = current.media.length > 1 ? '_' + (i + 1) : '';
+  return new File([blob], 'hammilha_' + current.platform.id + '_' + current.id + n + '.' + ext, { type });
+}
+
+async function saveItems(indices, tile) {
   if (!current) return;
   const btn = $('save'), label = $('saveLabel');
-  btn.disabled = true; label.textContent = 'جارٍ التحميل…';
+  const tiles = indices.map(i => $('grid').children[i]).filter(Boolean);
+  btn.disabled = true; tiles.forEach(t => t.disabled = true);
+  label.textContent = 'جارٍ التحميل…';
   let token;
   try {
     token = await claim();
   } catch (err) {
-    btn.disabled = false; label.textContent = 'حفظ الفيديو MP4';
+    btn.disabled = false; tiles.forEach(t => t.disabled = false); label.textContent = saveText();
     if (err.limit) { result.hidden = true; paywall.hidden = false; me.free_left = 0; renderMe(); paywall.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     else showError(err.message);
     return;
   }
-  try {
-    const blob = await fetchVideoBlob(token);
-    const name = 'hammilha_' + current.platform.id + '_' + current.id + '.mp4';
-    const file = new File([blob], name, { type: 'video/mp4' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); label.textContent = 'تم ✓'; return; } catch (_) {}
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    label.textContent = 'تم التحميل ✓';
-  } catch (err) {
-    if (current.video) {
-      const link = $('openLink'); link.href = current.video; link.hidden = false;
-      showError('ما قدرنا نحفظه تلقائياً. اضغط «افتح الفيديو» ثم زر المشاركة ← «حفظ الفيديو».');
-      result.hidden = false;
-    } else {
-      showError(err.message);
-    }
-    label.textContent = 'حفظ الفيديو MP4';
-  } finally {
-    btn.disabled = false;
-    setTimeout(() => { label.textContent = 'حفظ الفيديو MP4'; }, 3000);
+  const files = [], failed = [];
+  for (let k = 0; k < indices.length; k++) {
+    const i = indices[k], item = current.media[i];
+    if (indices.length > 1) label.textContent = 'جارٍ التحميل ' + (k + 1) + ' من ' + indices.length + '…';
+    try { files.push(toFile(await fetchBlob(item, i, token), item, i)); }
+    catch (err) { failed.push({ i, err }); }
   }
-};
+  try {
+    if (files.length) {
+      let shared = false;
+      if (navigator.canShare && navigator.canShare({ files })) {
+        try { await navigator.share({ files }); shared = true; } catch (e) { if (e && e.name === 'AbortError') shared = true; }
+      }
+      if (!shared) {
+        for (const f of files) {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(f); a.download = f.name;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+          await new Promise(r => setTimeout(r, 350));
+        }
+      }
+      tiles.forEach((t, k) => { if (!failed.some(f => f.i === indices[k])) { t.classList.add('done'); t.querySelector('.s').innerHTML = DONE_ICON; } });
+      label.textContent = 'تم ✓';
+    }
+    if (failed.length) {
+      const first = current.media[failed[0].i];
+      if (first.url) { const link = $('openLink'); link.href = first.url; link.hidden = false; }
+      showError(files.length
+        ? 'انحفظ ' + files.length + ' وما قدرنا نحفظ ' + failed.length + '. اضغط «افتح الملف» واحفظه من زر المشاركة.'
+        : (first.url ? 'ما قدرنا نحفظه تلقائياً. اضغط «افتح الملف» ثم زر المشاركة واحفظه.' : failed[0].err.message));
+      result.hidden = false;
+    }
+  } finally {
+    btn.disabled = false; tiles.forEach(t => t.disabled = false);
+    setTimeout(() => { label.textContent = saveText(); }, 3000);
+  }
+}
+
+$('save').onclick = () => saveItems(current.media.map((_, i) => i));
 </script>
 </body>
 </html>"""
