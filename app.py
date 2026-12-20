@@ -72,7 +72,7 @@ NO_VIDEO = "ما لقينا فيديو في هذا الرابط. تأكد أنه
 BLOCKED = {
     "instagram": "انستقرام رفض الطلب مؤقتاً. تأكد أن الحساب عام، وجرّب بعد دقائق.",
     "x": "ما قدرنا نجيب المقطع من إكس. تأكد أن التغريدة فيها فيديو وأن الحساب عام.",
-    "snapchat": "ما قدرنا نجيب المقطع من سناب. يدعم الموقع سبوتلايت والقصص العامة فقط.",
+    "snapchat": "ما قدرنا نجيب المقطع من سناب. تأكد أن المقطع عام (سبوتلايت أو قصة عامة) وجرّب مرة ثانية.",
 }
 
 
@@ -201,6 +201,81 @@ def ytdlp_info(url, hd):
     }
 
 
+# ---------------------------------------------------------------- snapchat
+
+NEXT_DATA_RE = re.compile(r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+OG_VIDEO_RE = re.compile(r'<meta[^>]+property="og:video(?::secure_url|:url)?"[^>]+content="([^"]+)"', re.I)
+
+
+def _walk(o):
+    if isinstance(o, dict):
+        yield o
+        for v in o.values():
+            yield from _walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _walk(v)
+
+
+def _first_str(d, *paths):
+    for path in paths:
+        cur = d
+        for k in path:
+            cur = cur.get(k) if isinstance(cur, dict) else None
+        if isinstance(cur, str) and cur:
+            return cur
+    return ""
+
+
+def snapchat_info(url):
+    """Follow Snapchat share links (snapchat.com/t/...) and read the video from the page data.
+    Covers Spotlight, public stories and profile highlight links."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        final = r.geturl()
+        page = r.read(4_000_000).decode("utf-8", "replace")
+    path_parts = [p for p in urllib.parse.urlparse(final).path.split("/") if p]
+    want = path_parts[-1] if path_parts else ""
+
+    candidates = []  # (score, video, thumb, title, author, id)
+    m = NEXT_DATA_RE.search(page)
+    if m:
+        data = json.loads(m.group(1))
+        for d in _walk(data):
+            md = d.get("metadata") if isinstance(d.get("metadata"), dict) else None
+            if md and isinstance(md.get("videoMetadata"), dict) and md["videoMetadata"].get("contentUrl"):
+                vm, sid = md["videoMetadata"], _first_str(d, ("story", "storyId", "value"))
+                candidates.append((3 if want and want == sid else 1, vm["contentUrl"], vm.get("thumbnailUrl", ""),
+                                   md.get("description") or vm.get("description") or vm.get("name") or "",
+                                   _first_str(vm, ("creator", "personCreator", "username")), sid or want))
+                continue
+            vm = d.get("videoMetadata") if isinstance(d.get("videoMetadata"), dict) else None
+            if vm and vm.get("contentUrl"):
+                sid = _first_str(d, ("story", "storyId", "value"), ("id",))
+                candidates.append((2 if want and want == sid else 1, vm["contentUrl"], vm.get("thumbnailUrl", ""),
+                                   vm.get("description") or vm.get("name") or "",
+                                   _first_str(vm, ("creator", "personCreator", "username")), sid or want))
+            snap_urls = d.get("snapUrls") if isinstance(d.get("snapUrls"), dict) else None
+            if snap_urls and snap_urls.get("mediaUrl") and d.get("snapMediaType", 1) in (1, "SNAP_MEDIA_TYPE_VIDEO"):
+                sid = _first_str(d, ("snapId", "value"))
+                candidates.append((2 if want and want == sid else 1, snap_urls["mediaUrl"],
+                                   _first_str(snap_urls, ("mediaPreviewUrl", "value")), "", "", sid or want))
+        author = _first_str(data, ("props", "pageProps", "userProfile", "publicProfileInfo", "username"),
+                            ("props", "pageProps", "userProfile", "userInfo", "username"))
+    else:
+        author = ""
+    if not candidates:
+        og = OG_VIDEO_RE.search(page)
+        if og:
+            candidates.append((0, html.unescape(og.group(1)), "", "", "", want))
+    if not candidates:
+        raise LookupError("no snapchat video")
+    candidates.sort(key=lambda c: -c[0])
+    _, video, thumb, title, who, vid = candidates[0]
+    return {"id": re.sub(r"[^A-Za-z0-9_-]", "", vid)[:60] or "video", "title": title[:200],
+            "author": who or author, "thumbnail": thumb or "", "video": video}
+
+
 # ---------------------------------------------------------------- pages
 
 def days_label(d):
@@ -283,6 +358,13 @@ def info():
             return jsonify(error=SLIDESHOW), 400
         except Exception:
             app.logger.exception("tikwm info failed, trying yt-dlp")
+    if platform == "snapchat":
+        try:
+            meta = snapchat_info(url)
+        except LookupError:
+            return jsonify(error=NO_VIDEO), 404
+        except Exception:
+            app.logger.exception("snapchat page read failed, trying yt-dlp")
     if meta is None:
         try:
             meta = ytdlp_info(url, hd)
@@ -359,6 +441,20 @@ def download():
             return jsonify(error=SLIDESHOW), 400
         except Exception:
             app.logger.exception("tikwm download failed, trying yt-dlp")
+
+    if platform == "snapchat":
+        try:
+            meta = snapchat_info(url)
+            upstream = urllib.request.urlopen(urllib.request.Request(meta["video"], headers={"User-Agent": UA}), timeout=60)
+            headers = {"Content-Disposition": f'attachment; filename="hammilha_snapchat_{meta["id"]}.mp4"'}
+            length = upstream.headers.get("Content-Length")
+            if length:
+                headers["Content-Length"] = length
+            return Response(_stream(upstream), mimetype="video/mp4", headers=headers)
+        except LookupError:
+            return jsonify(error=NO_VIDEO), 404
+        except Exception:
+            app.logger.exception("snapchat download failed, trying yt-dlp")
 
     file_id = uuid.uuid4().hex
     opts = {
