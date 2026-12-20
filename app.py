@@ -203,6 +203,10 @@ def ytdlp_info(url, hd):
 
 # ---------------------------------------------------------------- pages
 
+def days_label(d):
+    return f"لمدة {d} أيام" if d <= 10 else f"لمدة {d} يوم"
+
+
 def plans_html():
     out = []
     for pid, p in PLANS.items():
@@ -212,7 +216,7 @@ def plans_html():
             f'<div class="plan{" best" if p.get("best") else ""}">{tag}'
             f'<span class="pname">باقة {p["name"]}</span>'
             f'<span class="price">{p["price"]} <small>ر.س</small></span>'
-            f'<span class="per">{p["days"]} يوم · {p["per"]}</span>'
+            f'<span class="per"><b>{days_label(p["days"])}</b><br>{p["per"]}</span>'
             f'<ul>{"".join(f"<li>{x}</li>" for x in perks)}</ul>'
             f'<a class="btn {"btn-main" if p.get("best") else "btn-dark"}" href="/plans?plan={pid}">اشترك</a></div>')
     return "".join(out)
@@ -410,7 +414,7 @@ def checkout_form(selected="month", name="", email="", error=""):
         chk = " checked" if pid == selected else ""
         opts.append(
             f'<label class="opt"><input type="radio" name="plan" value="{pid}"{chk}>'
-            f'<span class="o-name">باقة {p["name"]} <small style="color:var(--muted);font-weight:500">· {p["days"]} يوم</small></span>'
+            f'<span class="o-name">باقة {p["name"]}<br><small style="color:var(--muted);font-weight:500">{days_label(p["days"])}</small></span>'
             f'<span class="o-price">{p["price"]} <small>ر.س</small></span></label>')
     err = f'<div class="alert" role="alert">{html.escape(error)}</div>' if error else ""
     sub = current_sub()
@@ -571,7 +575,7 @@ def pay_return():
     plan = PLANS.get(sub["plan"], {"name": ""})
     body = f"""<div class="big" aria-hidden="true">🎉</div>
 <h1>اشتراكك فعّال</h1>
-<div class="ok">باقة {plan["name"]} · ينتهي {expiry_label(sub)}</div>
+<div class="ok">باقة {plan["name"]}، وينتهي في {expiry_label(sub)}</div>
 <div class="card">
   <p><b>كود اشتراكك:</b></p>
   <div class="code">{html.escape(sub["code"])}</div>
