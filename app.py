@@ -911,6 +911,12 @@ self.addEventListener('fetch', e => {
 """
 
 
+@app.get("/healthz")
+def healthz():
+    # Tiny endpoint for an uptime pinger so the free Render instance doesn't fall asleep.
+    return "ok", 200, {"Cache-Control": "no-store"}
+
+
 @app.get("/manifest.webmanifest")
 def manifest():
     return Response(json.dumps(MANIFEST, ensure_ascii=False), mimetype="application/manifest+json")
